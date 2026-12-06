@@ -125,7 +125,7 @@ app.get("/shift/current",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
   await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
-  const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+  const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 ORDER BY start_at DESC LIMIT 1",[req.user.id]);
   res.json({shift:q.rows[0]||null});
 }));
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{

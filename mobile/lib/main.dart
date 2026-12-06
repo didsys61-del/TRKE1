@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -12,10 +15,25 @@ const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pal
 DateTime baghdadNow()=>DateTime.now().toUtc().add(const Duration(hours:3));
 DateTime? baghdadDateTime(dynamic value){final d=DateTime.tryParse((value??'').toString());return d==null?null:d.toUtc().add(const Duration(hours:3));}
 DateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.minute).subtract(const Duration(hours:3));
-void main()=>runApp(const TRKE1App());
+const secureStore=FlutterSecureStorage();
+final localAuth=LocalAuthentication();
+Future<void> main() async {
+ WidgetsFlutterBinding.ensureInitialized();
+ final saved=await secureStore.read(key:'trke1_session_token');
+ final bioEnabled=await secureStore.read(key:'trke1_biometric_enabled')=='true';
+ if(saved!=null&&saved.isNotEmpty){
+  Api.token=saved;
+  try{
+   final allowed=!bioEnabled||await localAuth.authenticate(localizedReason:'افتح حسابك في TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));
+   if(allowed){final me=await Api.call('GET','/me');Api.user=Map<String,dynamic>.from(me['user']);}
+   else {Api.token=null;}
+  }catch(_){Api.token=null;}
+ }
+ runApp(TRKE1App(home:Api.user==null?const LoginPage():Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));
+}
 class TRKE1App extends StatelessWidget{
- const TRKE1App({super.key});
- @override Widget build(BuildContext c)=>MaterialApp(title:'TRKE1',debugShowCheckedModeBanner:false,theme:ThemeData(useMaterial3:true,scaffoldBackgroundColor:pale,colorScheme:ColorScheme.fromSeed(seedColor:blue),appBarTheme:const AppBarTheme(backgroundColor:navy,foregroundColor:Colors.white)),home:const LoginPage());
+ const TRKE1App({super.key,required this.home});final Widget home;
+ @override Widget build(BuildContext c)=>MaterialApp(title:'TRKE1',debugShowCheckedModeBanner:false,theme:ThemeData(useMaterial3:true,scaffoldBackgroundColor:pale,colorScheme:ColorScheme.fromSeed(seedColor:blue),appBarTheme:const AppBarTheme(backgroundColor:navy,foregroundColor:Colors.white)),home:home);
 }
 class Api{
  static String? token;static Map<String,dynamic>? user;
@@ -28,7 +46,17 @@ class Api{
   final b=jsonDecode(r.body) as Map<String,dynamic>;if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب');return b;
  }
 }
-void logout(BuildContext c){Api.token=null;Api.user=null;Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
+Future<void> logout(BuildContext c) async {Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
+Future<void> manageBiometrics(BuildContext c) async {
+ try{
+  if(!await localAuth.isDeviceSupported()||!await localAuth.canCheckBiometrics){if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('هذا الهاتف لا يوفر بصمة أو تعرفاً حيوياً متاحاً للتطبيق.')));return;}
+  final enabled=await secureStore.read(key:'trke1_biometric_enabled')=='true';
+  if(enabled){await secureStore.write(key:'trke1_biometric_enabled',value:'false');if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('تم إيقاف الدخول بالبصمة.')));return;}
+  if((await localAuth.getAvailableBiometrics()).isEmpty){if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('لم يتم إعداد بصمة أو وجه في إعدادات الهاتف.')));return;}
+  final ok=await localAuth.authenticate(localizedReason:'أكد هويتك لتفعيل الدخول السريع إلى TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));
+  if(ok){await secureStore.write(key:'trke1_biometric_enabled',value:'true');if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('تم تفعيل الدخول بالبصمة أو الوجه.')));}
+ }on PlatformException catch(e){if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(SnackBar(content:Text('تعذر استخدام القياسات الحيوية: '+e.message.toString())));}
+}
 class LoginPage extends StatefulWidget{const LoginPage({super.key});@override State<LoginPage> createState()=>_LoginState();}
 class _LoginState extends State<LoginPage>{
  bool savedBiometric=false;

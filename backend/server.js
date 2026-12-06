@@ -136,7 +136,7 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
 }));
 app.get("/messages",auth,asyncRoute(async(req,res)=>{
   const otherId=req.query.with;
-  let sql="SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE m.sender_id=$1 OR m.recipient_id=$1";
+  let sql="SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE (m.sender_id=$1 OR m.recipient_id=$1)";
   const params=[req.user.id];
   if(otherId && req.user.role==="manager") { params.push(otherId); sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))"; }
   sql+=" ORDER BY m.created_at ASC LIMIT 200";
@@ -146,6 +146,7 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
 app.patch("/messages/read",auth,asyncRoute(async(req,res)=>{
   const senderId=req.body?.senderId;
   if(senderId) await pool.query("UPDATE messages SET read_at=NOW() WHERE recipient_id=$1 AND sender_id=$2 AND read_at IS NULL",[req.user.id,senderId]);
+  else await pool.query("UPDATE messages SET read_at=NOW() WHERE recipient_id=$1 AND read_at IS NULL",[req.user.id]);
   res.json({ok:true});
 }));
 io.use((socket,next)=>{

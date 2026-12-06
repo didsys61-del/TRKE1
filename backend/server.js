@@ -161,6 +161,41 @@ app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)
   let km=0; for(let i=1;i<q.rows.length;i++) km+=distanceKm(q.rows[i-1],q.rows[i]);
   res.json({driverId:Number(req.params.id),points:q.rows.length,distanceKm:Number(km.toFixed(3)),date:new Date().toISOString().slice(0,10)});
 }));
+app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const date=String(req.query.date||new Date().toISOString().slice(0,10));
+  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
+  const start=new Date(date+"T00:00:00+03:00"), end=new Date(start.getTime()+86400000);
+  if(!Number.isFinite(start.getTime())) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
+  const driver=await pool.query("SELECT id,full_name,username,active FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
+  const [points,shifts]=await Promise.all([
+    pool.query("SELECT latitude,longitude,accuracy,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC",[req.params.id,start.toISOString(),end.toISOString()]),
+    pool.query("SELECT start_at,end_at,started_at,ended_at,status FROM driver_shifts WHERE driver_id=$1 AND start_at < $3 AND end_at > $2 ORDER BY start_at ASC",[req.params.id,start.toISOString(),end.toISOString()])
+  ]);
+  const rows=points.rows; let km=0,stops=0,stopMs=0,clusterMs=0,clusterStart=null,prev=null;
+  const flush=()=>{if(clusterMs>=5*60*1000){stops++;stopMs+=clusterMs;}clusterMs=0;clusterStart=null;};
+  for(const point of rows){
+    const at=new Date(point.recorded_at);
+    if(prev){
+      const delta=at.getTime()-new Date(prev.recorded_at).getTime();
+      const d=distanceKm(prev,point); km+=d;
+      if(delta>0&&delta<=90000&&d<=0.05){if(clusterStart===null)clusterStart=new Date(prev.recorded_at);clusterMs+=delta;}
+      else flush();
+    }
+    prev=point;
+  }
+  flush();
+  let shiftMs=0,firstStart=null,lastEnd=null;
+  for(const sh of shifts.rows){
+    const a=new Date(sh.started_at||sh.start_at), z=new Date(sh.ended_at||sh.end_at);
+    const x=Math.max(start.getTime(),a.getTime()), y=Math.min(end.getTime(),z.getTime());
+    if(y>x)shiftMs+=y-x;
+    if(firstStart===null||a<firstStart)firstStart=a;
+    if(lastEnd===null||z>lastEnd)lastEnd=z;
+  }
+  const last=rows.length?rows[rows.length-1]:null;
+  res.json({date,driver:driver.rows[0],distanceKm:Number(km.toFixed(2)),points:rows.length,stopCount:stops,stopMinutes:Math.round(stopMs/60000),shiftMinutes:Math.round(shiftMs/60000),shiftCount:shifts.rowCount,firstLocationAt:rows[0]?.recorded_at||null,lastLocationAt:last?.recorded_at||null,lastLocation:last?{latitude:last.latitude,longitude:last.longitude}:null,shiftStart:firstStart,shiftEnd:lastEnd,stopDetection:"تقديري: توقف محسوب عند ثبات الموقع لمدة 5 دقائق على الأقل مع استمرار وصول GPS"});
+}));
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
   if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});

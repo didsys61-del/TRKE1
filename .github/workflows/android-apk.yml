@@ -36,7 +36,7 @@ jobs:
               p.write_text(s)
           biometric = '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
           if "USE_BIOMETRIC" not in s:
-              s = s.replace(marker, marker + "\\n    " + biometric)
+              s = s.replace(marker, marker + "\n    " + biometric)
           p.write_text(s)
           for main_activity in Path("android/app/src/main").rglob("MainActivity.kt"):
               code = main_activity.read_text()

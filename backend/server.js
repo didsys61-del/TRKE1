@@ -43,6 +43,20 @@ async function initDb() {
       accuracy DOUBLE PRECISION, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS locations_driver_time_idx ON locations(driver_id, recorded_at DESC);
+    CREATE TABLE IF NOT EXISTS driver_shifts (
+      id BIGSERIAL PRIMARY KEY,
+      driver_id BIGINT NOT NULL REFERENCES users(id),
+      start_at TIMESTAMPTZ NOT NULL,
+      end_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled','active','completed','cancelled')),
+      started_at TIMESTAMPTZ,
+      ended_at TIMESTAMPTZ,
+      created_by BIGINT NOT NULL REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK(end_at > start_at)
+    );
+    CREATE INDEX IF NOT EXISTS driver_shifts_driver_time_idx ON driver_shifts(driver_id, start_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS driver_shifts_one_open_idx ON driver_shifts(driver_id) WHERE status IN ('scheduled','active');
     CREATE TABLE IF NOT EXISTS messages (
       id BIGSERIAL PRIMARY KEY, sender_id BIGINT NOT NULL REFERENCES users(id),
       recipient_id BIGINT NOT NULL REFERENCES users(id), body TEXT NOT NULL,
@@ -96,10 +110,39 @@ app.patch("/drivers/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
   if(!q.rowCount) return res.status(404).json({error:"السائق غير موجود"});
   res.json({driver:q.rows[0]});
 }));
+app.post("/drivers/:id/shifts",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const startAt=new Date(req.body?.startAt), endAt=new Date(req.body?.endAt);
+  if(!Number.isFinite(startAt.getTime())||!Number.isFinite(endAt.getTime())||endAt<=startAt) return res.status(400).json({error:"حدد وقت بداية ونهاية صحيحين"});
+  const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
+  const open=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active')",[req.params.id]);
+  if(open.rowCount) return res.status(409).json({error:"للسائق شفت مجدول أو جارٍ بالفعل"});
+  const status=startAt<=new Date()&&endAt>new Date()?"active":"scheduled";
+  const q=await pool.query("INSERT INTO driver_shifts(driver_id,start_at,end_at,status,started_at,created_by) VALUES($1,$2,$3,$4,CASE WHEN $4='active' THEN NOW() ELSE NULL END,$5) RETURNING *",[req.params.id,startAt.toISOString(),endAt.toISOString(),status,req.user.id]);
+  res.status(201).json({shift:q.rows[0]});
+}));
+app.get("/shift/current",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
+  await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
+  const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+  res.json({shift:q.rows[0]||null});
+}));
+app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  const q=await pool.query("UPDATE driver_shifts SET status='completed',ended_at=NOW() WHERE driver_id=$1 AND status='active' RETURNING *",[req.user.id]);
+  if(!q.rowCount) return res.status(409).json({error:"لا يوجد شفت جارٍ لإنهائه"});
+  io.to("managers").emit("driver:shift-ended",{driverId:req.user.id,endedAt:q.rows[0].ended_at});
+  res.json({shift:q.rows[0]});
+}));
 app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
   const {latitude,longitude,accuracy}=req.body || {};
   if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180) return res.status(400).json({error:"إحداثيات غير صحيحة"});
+  await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
+  await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
+  const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+  if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
   const q=await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy) VALUES($1,$2,$3,$4) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null]);
   const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
   io.to("managers").emit("driver:location",point);

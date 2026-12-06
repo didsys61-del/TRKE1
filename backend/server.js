@@ -282,6 +282,17 @@ io.on("connection",socket=>{
   if(socket.user.role==="manager") socket.join("managers");
   socket.join(`user:${socket.user.id}`);
 });
+io.on("connection",socket=>{
+  socket.on("chat:typing",(payload={})=>{
+    const typing=payload.typing===true;
+    if(socket.user.role==="manager"){
+      const recipient=String(payload.recipientId||"");
+      if(/^\\d+$/.test(recipient)) io.to("user:"+recipient).emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"الإدارة",typing});
+    }else{
+      io.to("managers").emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"السائق",typing});
+    }
+  });
+});
 
 // Smart driver performance: transparent operational indicators derived from existing GPS and shift records.
 app.get("/analytics/performance",auth,managerOnly,asyncRoute(async(_req,res)=>{

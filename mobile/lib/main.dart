@@ -8,7 +8,10 @@ import 'package:latlong2/latlong.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);\nDateTime baghdadNow()=>DateTime.now().toUtc().add(const Duration(hours:3));\nDateTime? baghdadDateTime(dynamic value){final d=DateTime.tryParse((value??'').toString());return d==null?null:d.toUtc().add(const Duration(hours:3));}\nDateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.minute).subtract(const Duration(hours:3));
+const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
+DateTime baghdadNow()=>DateTime.now().toUtc().add(const Duration(hours:3));
+DateTime? baghdadDateTime(dynamic value){final d=DateTime.tryParse((value??'').toString());return d==null?null:d.toUtc().add(const Duration(hours:3));}
+DateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.minute).subtract(const Duration(hours:3));
 void main()=>runApp(const TRKE1App());
 class TRKE1App extends StatelessWidget{
  const TRKE1App({super.key});

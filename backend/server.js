@@ -35,7 +35,7 @@ async function initDb() {
       id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL, full_name TEXT NOT NULL,
       role TEXT NOT NULL CHECK(role IN ('manager','driver')),
-      active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      active BOOLEAN NOT NULL DEFAULT TRUE, work_start_time TIME, work_end_time TIME, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS locations (
       id BIGSERIAL PRIMARY KEY, driver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -81,6 +81,7 @@ async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS delivery_jobs_driver_status_idx ON delivery_jobs(assigned_driver_id,status);
   `);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS work_start_time TIME, ADD COLUMN IF NOT EXISTS work_end_time TIME`);
   const username = process.env.ADMIN_USERNAME;
   const password = process.env.ADMIN_PASSWORD;
   if (username && password) {
@@ -119,7 +120,7 @@ app.post("/drivers",auth,managerOnly,asyncRoute(async(req,res)=>{
   } catch(e) { if(e.code==="23505") return res.status(409).json({error:"اسم المستخدم مستخدم مسبقاً"}); throw e; }
 }));
 app.get("/drivers",auth,managerOnly,asyncRoute(async(_req,res)=>{
-  const q=await pool.query("SELECT id,username,full_name,active,created_at FROM users WHERE role='driver' ORDER BY id DESC");
+  const q=await pool.query("SELECT id,username,full_name,active,work_start_time,work_end_time,created_at FROM users WHERE role='driver' ORDER BY id DESC");
   res.json({drivers:q.rows});
 }));
 app.patch("/drivers/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
@@ -127,6 +128,19 @@ app.patch("/drivers/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
   const q=await pool.query("UPDATE users SET active=$1 WHERE id=$2 AND role='driver' RETURNING id,username,full_name,active",[active,req.params.id]);
   if(!q.rowCount) return res.status(404).json({error:"السائق غير موجود"});
   res.json({driver:q.rows[0]});
+}));
+app.patch("/drivers/:id/work-hours",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const start=String(req.body?.startTime||"");
+  const end=String(req.body?.endTime||"");
+  const valid=/^(?:[01]\\d|2[0-3]):[0-5]\\d$/;
+  if(!valid.test(start)||!valid.test(end)||start===end)
+    return res.status(400).json({error:"حدد وقت بداية ونهاية صحيحين، ولا تجعل الوقتين متطابقين"});
+  const q=await pool.query(
+    "UPDATE users SET work_start_time=$1::time,work_end_time=$2::time WHERE id=$3 AND role='driver' RETURNING id,username,full_name,work_start_time,work_end_time",
+    [start+":00",end+":00",req.params.id]
+  );
+  if(!q.rowCount)return res.status(404).json({error:"السائق غير موجود"});
+  res.json({driver:q.rows[0],timezone:"Asia/Baghdad",recurringDaily:true});
 }));
 app.get("/drivers/:id/shifts/current",auth,managerOnly,asyncRoute(async(req,res)=>{
   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
@@ -160,10 +174,46 @@ app.post("/drivers/:id/shifts",auth,managerOnly,asyncRoute(async(req,res)=>{
 }));
 app.get("/shift/current",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  const profile=await pool.query("SELECT work_start_time,work_end_time FROM users WHERE id=$1 AND role='driver'",[req.user.id]);
+  const prefs=profile.rows[0];
+  if(prefs?.work_start_time&&prefs?.work_end_time){
+    const nowBaghdad=new Date(Date.now()+3*60*60*1000);
+    const y=nowBaghdad.getUTCFullYear(),m=nowBaghdad.getUTCMonth(),d=nowBaghdad.getUTCDate();
+    const parts=v=>String(v).slice(0,5).split(":").map(Number);
+    const [sh,sm]=parts(prefs.work_start_time),[eh,em]=parts(prefs.work_end_time);
+    const startMin=sh*60+sm,endMin=eh*60+em,nowMin=nowBaghdad.getUTCHours()*60+nowBaghdad.getUTCMinutes();
+    const utcAt=(dayOffset,minute)=>new Date(Date.UTC(y,m,d+dayOffset,Math.floor(minute/60)-3,minute%60));
+    let startAt,endAt;
+    if(startMin<endMin){
+      const offset=nowMin>=endMin?1:0;
+      startAt=utcAt(offset,startMin);endAt=utcAt(offset,endMin);
+    } else if(nowMin>=startMin){
+      startAt=utcAt(0,startMin);endAt=utcAt(1,endMin);
+    } else if(nowMin<endMin){
+      startAt=utcAt(-1,startMin);endAt=utcAt(0,endMin);
+    } else {
+      startAt=utcAt(0,startMin);endAt=utcAt(1,endMin);
+    }
+    await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
+    const active=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 AND status='active' AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+    if(active.rowCount){return res.json({shift:active.rows[0],timezone:"Asia/Baghdad",recurringDaily:true,workStartTime:String(prefs.work_start_time).slice(0,5),workEndTime:String(prefs.work_end_time).slice(0,5)});}
+    const open=await pool.query("SELECT id,start_at FROM driver_shifts WHERE driver_id=$1 AND status='scheduled' ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+    let scheduled;
+    if(open.rowCount){
+      scheduled=await pool.query("UPDATE driver_shifts SET start_at=$2,end_at=$3,status='scheduled',started_at=NULL,ended_at=NULL WHERE id=$1 RETURNING *",[open.rows[0].id,startAt.toISOString(),endAt.toISOString()]);
+    }else{
+      const manager=await pool.query("SELECT id FROM users WHERE role='manager' AND active=TRUE ORDER BY id LIMIT 1");
+      if(!manager.rowCount)return res.status(409).json({error:"لم يتم العثور على حساب الإدارة"});
+      scheduled=await pool.query("INSERT INTO driver_shifts(driver_id,start_at,end_at,status,created_by) VALUES($1,$2,$3,'scheduled',$4) RETURNING *",[req.user.id,startAt.toISOString(),endAt.toISOString(),manager.rows[0].id]);
+    }
+    await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE id=$1 AND start_at<=NOW() AND end_at>NOW()",[scheduled.rows[0].id]);
+    const current=await pool.query("SELECT * FROM driver_shifts WHERE id=$1",[scheduled.rows[0].id]);
+    return res.json({shift:current.rows[0],timezone:"Asia/Baghdad",recurringDaily:true,workStartTime:String(prefs.work_start_time).slice(0,5),workEndTime:String(prefs.work_end_time).slice(0,5)});
+  }
   await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
-  const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 ORDER BY start_at DESC LIMIT 1",[req.user.id]);
-  res.json({shift:q.rows[0]||null});
+  const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+  res.json({shift:q.rows[0]||null,timezone:"Asia/Baghdad"});
 }));
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});

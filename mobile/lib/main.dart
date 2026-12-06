@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -85,6 +86,16 @@ class _ManagerState extends State<ManagerPage>{
  @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
  Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final zs=List<dynamic>.from(a[2]['zones']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,zones=zs,distances=dist,error=null});if(mounted)await loadReports();}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
  Future<void> loadReports()async{if(reportLoading)return;setState(()=>{reportLoading=true,reportError=null});try{final rows=await Future.wait(drivers.map((d)async{final x=await Api.call('GET','/drivers/${d['id']}/daily-report?date=$reportDate');return Map<String,dynamic>.from(x);}));if(mounted)setState(()=>reportRows=rows);}catch(e){if(mounted)setState(()=>reportError=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>reportLoading=false);}}
+ Future<void> sendDriverWarning(dynamic d)async{
+  final choice=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+   const Padding(padding:EdgeInsets.all(16),child:Text('إرسال تنبيه صوتي للسائق',style:TextStyle(fontWeight:FontWeight.bold,fontSize:18))),
+   for(final item in <MapEntry<String,String>>[const MapEntry('⚠️ تنبيه إداري: يرجى الإسراع بأمان، يوجد تأخير في التوصيل.','تأخر في التوصيل'),const MapEntry('⚠️ تنبيه إداري: يرجى مراجعة سرعة التقدم وإبلاغ الإدارة عن أي عائق.','بطء في التقدم'),const MapEntry('⚠️ تنبيه إداري: يرجى التواصل مع الإدارة فوراً.','طلب تواصل عاجل')])
+    ListTile(leading:const Icon(Icons.notifications_active,color:Colors.deepOrange),title:Text(item.value,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.key))
+  ])));
+  if(choice==null)return;
+  try{await Api.call('POST','/messages',{'recipientId':d['id'],'body':choice});if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال التنبيه وسيصدر صوت لدى السائق إذا لم يكتم التنبيهات')));}
+  catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+ }
  Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
  Future<void> driverWorkSettings() async {
@@ -183,7 +194,7 @@ class _ManagerState extends State<ManagerPage>{
    ])),
    if(stale>0)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfffff1df),borderRadius:BorderRadius.circular(12)),child:Text('مساعد المتابعة: يوجد $stale سائق/سائقين لم يصل موقعهم خلال آخر دقيقتين. تواصل معهم للتأكد من اتصال GPS.',textAlign:TextAlign.right,style:const TextStyle(color:Color(0xff8a4b00),fontSize:12)))),
    Expanded(child:FlutterMap(options:MapOptions(initialCenter:pts.isEmpty?const LatLng(33.3152,44.3661):pts.first,initialZoom:pts.isEmpty?11:13),children:[
-    TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+    TileLayer(urlTemplate:'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',userAgentPackageName:'com.trke1.app'),
     CircleLayer(circles:zones.where((z)=>z['active']==true).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
      MarkerLayer(markers:valid.map((l){
      final t=DateTime.tryParse((l['recorded_at']??'').toString())?.toLocal();
@@ -191,7 +202,7 @@ class _ManagerState extends State<ManagerPage>{
      final name=(l['full_name']??'سائق').toString();
      return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:124,height:76,child:GestureDetector(onTap:()=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$name • '+(t==null?'وقت الموقع غير معروف':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context))))),child:Column(mainAxisSize:MainAxisSize.min,children:[
       Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
-      Icon(Icons.motorcycle,color:old?Colors.deepOrange:blue,size:34),
+      Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:const Icon(Icons.motorcycle,color:navy,size:30)),
       Container(width:8,height:8,decoration:BoxDecoration(color:old?Colors.deepOrange:Colors.green,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:1)))
      ])));
     }).toList()),
@@ -242,7 +253,7 @@ class _ManagerState extends State<ManagerPage>{
                       style: TextStyle(color: d['active'] == true ? Colors.green : Colors.red)),
                     
                     IconButton(tooltip:'تحديد وقت الدوام',onPressed:()=>scheduleShift(d),icon:const Icon(Icons.schedule,color:orange)),
-                    IconButton(tooltip:'محادثة مع السائق',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ChatPage(otherId:d['id'],otherName:d['full_name'].toString()))),icon:const Icon(Icons.chat_bubble_outline,color:blue))
+                    IconButton(tooltip:'محادثة مع السائق',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ChatPage(otherId:d['id'],otherName:d['full_name'].toString()))),icon:const Icon(Icons.chat_bubble_outline,color:blue)),IconButton(tooltip:'إرسال تنبيه للسائق',onPressed:()=>sendDriverWarning(d),icon:const Icon(Icons.notification_important,color:Colors.deepOrange))
                   ]),
                 ),
               ]),
@@ -395,8 +406,9 @@ class _ChatPageState extends State<ChatPage> {
  List<dynamic> messages=[];
  Timer? timer;
  io.Socket? socket;
- bool loading=false,sending=false;
+ bool loading=false,sending=false,otherTyping=false;
  String? error;
+ Timer? typingTimer;
  bool get isManager=>Api.user?['role']=='manager';
  String get path=>widget.otherId==null?'/messages':'/messages?with=${widget.otherId}';
  @override void initState(){
@@ -404,10 +416,12 @@ class _ChatPageState extends State<ChatPage> {
   load();
   timer=Timer.periodic(const Duration(seconds:4),(_)=>load());
   socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
-  socket!.on('message:new',(_)=>load());
+  socket!.on('message:new',(payload){load();if(Api.user?['role']=='driver')_playIncomingSound();});
+  socket!.on('chat:typing',(payload){if(!mounted)return;final id=payload?['userId']?.toString();if(id!=null&&id!=Api.user?['id']?.toString())setState(()=>otherTyping=payload['typing']==true);});
   socket!.connect();
  }
- @override void dispose(){timer?.cancel();socket?.dispose();input.dispose();scroll.dispose();super.dispose();}
+ @override void dispose(){timer?.cancel();typingTimer?.cancel();socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});socket?.dispose();input.dispose();scroll.dispose();super.dispose();}
+ Future<void> _playIncomingSound()async{try{final p=await SharedPreferences.getInstance();if(p.getBool('driver_alert_sound')??true)await SystemSound.play(SystemSoundType.alert);}catch(_){}}
  Future<void> load() async {
   if(loading)return;
   loading=true;
@@ -428,6 +442,7 @@ class _ChatPageState extends State<ChatPage> {
  Future<void> send() async {
   final body=input.text.trim();
   if(body.isEmpty||sending)return;
+  socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});
   setState(()=>sending=true);
   try {
    await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});
@@ -441,7 +456,7 @@ class _ChatPageState extends State<ChatPage> {
   return Scaffold(
    appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
     Text(widget.otherName,style:const TextStyle(fontSize:17)),
-    const Text('محادثة مباشرة ومشفّرة بالاتصال الآمن',style:TextStyle(fontSize:10,color:Colors.white70))
+    Text(otherTyping?'يكتب الآن...':'متصل بالمحادثة',style:const TextStyle(fontSize:10,color:Colors.white70))
    ]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
    body:Column(children:[
     Container(width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:14,vertical:9),color:const Color(0xffe8f0ff),child:const Text('تواصل سريع بين الإدارة والسائق • لا تشارك كلمات المرور أو بيانات حساسة',textAlign:TextAlign.right,style:TextStyle(fontSize:11,color:navy))),
@@ -458,7 +473,7 @@ class _ChatPageState extends State<ChatPage> {
     SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(10,7,10,10),child:Row(children:[
      IconButton.filled(onPressed:sending?null:send,style:IconButton.styleFrom(backgroundColor:orange,foregroundColor:navy),icon:sending?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send)),
      const SizedBox(width:8),
-     Expanded(child:TextField(controller:input,minLines:1,maxLines:4,textAlign:TextAlign.right,onSubmitted:(_)=>send(),decoration:InputDecoration(hintText:'اكتب رسالتك...',filled:true,fillColor:Colors.white,contentPadding:const EdgeInsets.symmetric(horizontal:15,vertical:12),border:OutlineInputBorder(borderRadius:BorderRadius.circular(22),borderSide:BorderSide.none))))
+     Expanded(child:TextField(controller:input,minLines:1,maxLines:4,textAlign:TextAlign.right,onChanged:(v){socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':v.trim().isNotEmpty});typingTimer?.cancel();typingTimer=Timer(const Duration(seconds:2),()=>socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false}));},onSubmitted:(_)=>send(),decoration:InputDecoration(hintText:'اكتب رسالتك...',filled:true,fillColor:Colors.white,contentPadding:const EdgeInsets.symmetric(horizontal:15,vertical:12),border:OutlineInputBorder(borderRadius:BorderRadius.circular(22),borderSide:BorderSide.none))))
     ])))
    ])
   );
@@ -468,21 +483,22 @@ class _ChatPageState extends State<ChatPage> {
 class DriverPage extends StatefulWidget{const DriverPage({super.key});@override State<DriverPage> createState()=>_DriverState();}
 class _DriverState extends State<DriverPage>{
  StreamSubscription<Position>? sub;Timer? heartbeat,shiftTimer,clock;
- bool tracking=false,busy=false,ending=false,loadingShift=false;
+ bool tracking=false,busy=false,ending=false,loadingShift=false,alertSoundEnabled=true;
  String status='التتبع متوقف';double km=0;Position? previous,current;
  Map<String,dynamic>? shift;DateTime now=baghdadNow();
  bool get activeShift=>shift?['status']=='active'&&baghdadDateTime(shift?['end_at'])?.isAfter(now)==true;
  bool get scheduledShift=>shift?['status']=='scheduled';
  DateTime? get shiftStart=>baghdadDateTime(shift?['start_at']);
  DateTime? get shiftEnd=>baghdadDateTime(shift?['end_at']);
- @override void initState(){super.initState();loadShift();shiftTimer=Timer.periodic(const Duration(seconds:15),(_)=>loadShift());clock=Timer.periodic(const Duration(seconds:1),(_){if(!mounted)return;setState(()=>now=baghdadNow());if(tracking&&shiftEnd!=null&&!now.isBefore(shiftEnd!)){stopGps('انتهى وقت الشفت تلقائياً');loadShift();}});}
+ @override void initState(){super.initState();SharedPreferences.getInstance().then((p){if(mounted)setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);});loadShift();shiftTimer=Timer.periodic(const Duration(seconds:15),(_)=>loadShift());clock=Timer.periodic(const Duration(seconds:1),(_){if(!mounted)return;setState(()=>now=baghdadNow());if(tracking&&shiftEnd!=null&&!now.isBefore(shiftEnd!)){stopGps('انتهى وقت الشفت تلقائياً');loadShift();}});}
+ Future<void> toggleAlertSound()async{final p=await SharedPreferences.getInstance();alertSoundEnabled=!alertSoundEnabled;await p.setBool('driver_alert_sound',alertSoundEnabled);if(mounted){setState((){});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alertSoundEnabled?'تم تشغيل صوت التنبيهات':'تم كتم صوت التنبيهات')));}}
  Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
  Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;if(mounted)setState(()=>{tracking=false,status=message});}
  Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع');if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS');setState(()=>{tracking=true,status='التتبع يعمل الآن'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إنهاء الشفت؟'),content:const Text('سيتم إيقاف GPS وإنهاء دوامك. لن تتمكن من بدء شفت جديد بنفسك.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('رجوع')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
  String durationText(Duration d){final safe=d.isNegative?Duration.zero:d;final h=safe.inHours,m=safe.inMinutes.remainder(60),s=safe.inSeconds.remainder(60);if(h>0)return '$h ساعة و $m دقيقة و $s ثانية';if(m>0)return '$m دقيقة و $s ثانية';return '$s ثانية';}
  @override void dispose(){sub?.cancel();heartbeat?.cancel();shiftTimer?.cancel();clock?.cancel();super.dispose();}
- @override Widget build(BuildContext c){final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[if(activeShift)TextButton.icon(onPressed:ending?null:endShift,icon:const Icon(Icons.flag,color:orange),label:const Text('إنهاء الشفت',style:TextStyle(color:Colors.white))),IconButton(tooltip:'محادثة مع الإدارة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة'))),icon:const Icon(Icons.chat_bubble_outline)),IconButton(tooltip:'إعدادات البصمة والوجه',onPressed:()=>manageBiometrics(context),icon:const Icon(Icons.fingerprint)),IconButton(onPressed:()=>tracking?ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الشفت. أنهِ الشفت أولاً.'))):logout(context),icon:const Icon(Icons.logout))]),body:ListView(padding:const EdgeInsets.all(14),children:[
+ @override Widget build(BuildContext c){final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[if(activeShift)TextButton.icon(onPressed:ending?null:endShift,icon:const Icon(Icons.flag,color:orange),label:const Text('إنهاء الشفت',style:TextStyle(color:Colors.white))),IconButton(tooltip:'محادثة مع الإدارة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة'))),icon:const Icon(Icons.chat_bubble_outline)),IconButton(tooltip:'إعدادات البصمة والوجه',onPressed:()=>manageBiometrics(context),icon:const Icon(Icons.fingerprint)),IconButton(tooltip:alertSoundEnabled?'كتم صوت التنبيهات':'تشغيل صوت التنبيهات',onPressed:toggleAlertSound,icon:Icon(alertSoundEnabled?Icons.notifications_active:Icons.notifications_off,color:alertSoundEnabled?orange:Colors.white)),IconButton(onPressed:()=>tracking?ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الشفت. أنهِ الشفت أولاً.'))):logout(context),icon:const Icon(Icons.logout))]),body:ListView(padding:const EdgeInsets.all(14),children:[
  Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Icon(Icons.delivery_dining,color:orange,size:48),Text('أهلاً '+(Api.user?['fullName']??'سائقنا').toString(),style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)),Text(activeShift?'شفتك جارٍ الآن':scheduledShift?'شفتك مجدول':'لا يوجد شفت مجدول',style:const TextStyle(color:Colors.white70))])),
  const SizedBox(height:12),
  if(shift==null)Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(20)),child:Column(children:[const Icon(Icons.event_busy,color:orange,size:42),const SizedBox(height:8),const Text('لا يوجد دوام محدد حالياً',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:5),const Text('تواصل مع الإدارة لتحديد موعد بداية ونهاية دوامك.',textAlign:TextAlign.center,style:TextStyle(color:Colors.black54)),const SizedBox(height:10),OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة'))),icon:const Icon(Icons.chat),label:const Text('مراسلة الإدارة'))]))

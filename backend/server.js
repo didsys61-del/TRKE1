@@ -341,6 +341,11 @@ app.get("/dispatch/jobs",auth,managerOnly,asyncRoute(async(_req,res)=>{
  const q=await pool.query(`SELECT j.*,u.full_name AS driver_name FROM delivery_jobs j LEFT JOIN users u ON u.id=j.assigned_driver_id ORDER BY j.created_at DESC LIMIT 100`);
  res.json({jobs:q.rows});
 }));
+app.patch("/dispatch/jobs/:id/complete",auth,managerOnly,asyncRoute(async(req,res)=>{
+ const q=await pool.query("UPDATE delivery_jobs SET status='completed',completed_at=NOW() WHERE id=$1 AND status='assigned' RETURNING *",[req.params.id]);
+ if(!q.rowCount)return res.status(404).json({error:"الطلب غير موجود أو مكتمل مسبقاً"});
+ res.json({job:q.rows[0]});
+}));
 app.post("/dispatch/jobs",auth,managerOnly,asyncRoute(async(req,res)=>{
  const {title,latitude,longitude,driverId}=req.body||{};
  if(!String(title||"").trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)||!driverId)

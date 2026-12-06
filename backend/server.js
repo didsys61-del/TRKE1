@@ -119,18 +119,34 @@ app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)
   res.json({driverId:Number(req.params.id),points:q.rows.length,distanceKm:Number(km.toFixed(3)),date:new Date().toISOString().slice(0,10)});
 }));
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
-  const {recipientId,body}=req.body || {};
-  if(!recipientId || !body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
+  let {recipientId,body}=req.body || {};
+  if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
+  if(req.user.role==="driver" && !recipientId) {
+    const manager=await pool.query("SELECT id FROM users WHERE role='manager' AND active=TRUE ORDER BY id LIMIT 1");
+    recipientId=manager.rows[0]?.id;
+  }
+  if(!recipientId) return res.status(404).json({error:"لم يتم العثور على حساب الإدارة"});
   const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
   if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
   if(req.user.role==="driver" && recipient.rows[0].role!=="manager") return res.status(403).json({error:"يمكن للسائق مراسلة الإدارة فقط"});
+  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"اختر حساب سائق للمراسلة"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
   res.status(201).json({message:q.rows[0]});
 }));
 app.get("/messages",auth,asyncRoute(async(req,res)=>{
-  const q=await pool.query("SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE m.sender_id=$1 OR m.recipient_id=$1 ORDER BY m.created_at DESC LIMIT 100",[req.user.id]);
+  const otherId=req.query.with;
+  let sql="SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE m.sender_id=$1 OR m.recipient_id=$1";
+  const params=[req.user.id];
+  if(otherId && req.user.role==="manager") { params.push(otherId); sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))"; }
+  sql+=" ORDER BY m.created_at ASC LIMIT 200";
+  const q=await pool.query(sql,params);
   res.json({messages:q.rows});
+}));
+app.patch("/messages/read",auth,asyncRoute(async(req,res)=>{
+  const senderId=req.body?.senderId;
+  if(senderId) await pool.query("UPDATE messages SET read_at=NOW() WHERE recipient_id=$1 AND sender_id=$2 AND read_at IS NULL",[req.user.id,senderId]);
+  res.json({ok:true});
 }));
 io.use((socket,next)=>{
   try { socket.user=jwt.verify(socket.handshake.auth?.token,JWT_SECRET); next(); }

@@ -46,10 +46,10 @@ class _LoginState extends State<LoginPage>{
 }
 class ManagerPage extends StatefulWidget{const ManagerPage({super.key});@override State<ManagerPage> createState()=>_ManagerState();}
 class _ManagerState extends State<ManagerPage>{
- List<dynamic> drivers=[],locations=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;List<Map<String,dynamic>> reportRows=[];String reportDate=DateTime.now().toString().substring(0,10);bool reportLoading=false;String? reportError;
+ List<dynamic> drivers=[],locations=[],zones=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;List<Map<String,dynamic>> reportRows=[];String reportDate=DateTime.now().toString().substring(0,10);bool reportLoading=false;String? reportError;
  @override void initState(){super.initState();load();timer=Timer.periodic(const Duration(seconds:5),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.connect();}
  @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
- Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,distances=dist,error=null});if(mounted)await loadReports();}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
+ Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final zs=List<dynamic>.from(a[2]['zones']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,zones=zs,distances=dist,error=null});if(mounted)await loadReports();}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
  Future<void> loadReports()async{if(reportLoading)return;setState(()=>{reportLoading=true,reportError=null});try{final rows=await Future.wait(drivers.map((d)async{final x=await Api.call('GET','/drivers/${d['id']}/daily-report?date=$reportDate');return Map<String,dynamic>.from(x);}));if(mounted)setState(()=>reportRows=rows);}catch(e){if(mounted)setState(()=>reportError=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>reportLoading=false);}}
  Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
@@ -139,7 +139,7 @@ class _ManagerState extends State<ManagerPage>{
    }
   }
   
-  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'إعدادات دوام السائقين',onPressed:driverWorkSettings,icon:const Icon(Icons.settings)),IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'إعدادات دوام السائقين',onPressed:driverWorkSettings,icon:const Icon(Icons.settings)),IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'الذكاء') ]));}
  Widget home(){final active=drivers.where((d)=>d['active']==true).length;final online=locations.length;final total=distances.values.fold<double>(0,(a,b)=>a+b);return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
  Text('مرحباً، '+(Api.user?['fullName']??'المدير').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const Text('إليك ملخص حركة أسطولك اليوم',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:16),
  Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:const Row(children:[Icon(Icons.route,color:orange,size:45),Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('لوحة تحكم TRKE1',style:TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.bold)),Text('إدارة التوصيل بذكاء وسهولة',style:TextStyle(color:Colors.white70))])])),
@@ -168,7 +168,8 @@ class _ManagerState extends State<ManagerPage>{
    if(stale>0)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfffff1df),borderRadius:BorderRadius.circular(12)),child:Text('مساعد المتابعة: يوجد $stale سائق/سائقين لم يصل موقعهم خلال آخر دقيقتين. تواصل معهم للتأكد من اتصال GPS.',textAlign:TextAlign.right,style:const TextStyle(color:Color(0xff8a4b00),fontSize:12)))),
    Expanded(child:FlutterMap(options:MapOptions(initialCenter:pts.isEmpty?const LatLng(33.3152,44.3661):pts.first,initialZoom:pts.isEmpty?11:13),children:[
     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
-    MarkerLayer(markers:valid.map((l){
+    CircleLayer(circles:zones.where((z)=>z['active']==true).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
+     MarkerLayer(markers:valid.map((l){
      final t=DateTime.tryParse((l['recorded_at']??'').toString())?.toLocal();
      final old=t==null||DateTime.now().difference(t).inMinutes>=2;
      final name=(l['full_name']??'سائق').toString();
@@ -275,6 +276,93 @@ class _ManagerState extends State<ManagerPage>{
  String formatReportTime(dynamic value){final d=DateTime.tryParse(value.toString())?.toLocal();return d==null?'--':d.hour.toString().padLeft(2,'0')+':'+d.minute.toString().padLeft(2,'0');}
  Future<void> pickReportDate()async{final picked=await showDatePicker(context:context,initialDate:DateTime.tryParse(reportDate)??DateTime.now(),firstDate:DateTime.now().subtract(const Duration(days:365)),lastDate:DateTime.now());if(picked==null||!mounted)return;setState(()=>reportDate='${picked.year.toString().padLeft(4,'0')}-${picked.month.toString().padLeft(2,'0')}-${picked.day.toString().padLeft(2,'0')}');await loadReports();}
 
+}
+
+
+class AIManagerPage extends StatefulWidget {
+ const AIManagerPage({super.key});
+ @override State<AIManagerPage> createState()=>_AIManagerPageState();
+}
+class _AIManagerPageState extends State<AIManagerPage> {
+ List<dynamic> scores=[],zones=[],recommendations=[],jobs=[],events=[];
+ bool loading=true,busy=false;
+ String? error;
+ final title=TextEditingController(),jobLat=TextEditingController(),jobLng=TextEditingController();
+ final zoneName=TextEditingController(),zoneLat=TextEditingController(),zoneLng=TextEditingController(),zoneRadius=TextEditingController(text:'1000');
+ String? selectedDriver;
+ @override void initState(){super.initState();refresh();}
+ @override void dispose(){title.dispose();jobLat.dispose();jobLng.dispose();zoneName.dispose();zoneLat.dispose();zoneLng.dispose();zoneRadius.dispose();super.dispose();}
+ Future<void> refresh()async{
+  if(mounted)setState(()=>loading=true);
+  try{
+   final r=await Future.wait([Api.call('GET','/analytics/performance'),Api.call('GET','/zones'),Api.call('GET','/dispatch/jobs'),Api.call('GET','/geofence/events')]);
+   if(!mounted)return;
+   setState(()=>{scores=List<dynamic>.from(r[0]['drivers']),zones=List<dynamic>.from(r[1]['zones']),jobs=List<dynamic>.from(r[2]['jobs']),events=List<dynamic>.from(r[3]['events']),error=null});
+  }catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}
+  finally{if(mounted)setState(()=>loading=false);}
+ }
+ Future<void> recommend()async{
+  final lat=double.tryParse(jobLat.text.trim()),lng=double.tryParse(jobLng.text.trim());
+  if(lat==null||lng==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل إحداثيات موقع الطلب أولاً')));return;}
+  setState(()=>busy=true);
+  try{final r=await Api.call('GET','/dispatch/recommend?latitude=$lat&longitude=$lng');setState(()=>{recommendations=List<dynamic>.from(r['drivers']),selectedDriver=r['drivers'].isNotEmpty?r['drivers'][0]['id'].toString():null});}
+  catch(e){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> createJob()async{
+  final lat=double.tryParse(jobLat.text.trim()),lng=double.tryParse(jobLng.text.trim());
+  if(title.text.trim().isEmpty||lat==null||lng==null||selectedDriver==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل اسم الطلب وموقعه واختر سائقاً مقترحاً')));return;}
+  setState(()=>busy=true);
+  try{await Api.call('POST','/dispatch/jobs',{'title':title.text.trim(),'latitude':lat,'longitude':lng,'driverId':int.parse(selectedDriver!)});title.clear();setState(()=>recommendations=[]);await refresh();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنشاء الطلب وإسناده للسائق')));}
+  catch(e){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> createZone()async{
+  final lat=double.tryParse(zoneLat.text.trim()),lng=double.tryParse(zoneLng.text.trim()),radius=int.tryParse(zoneRadius.text.trim());
+  if(zoneName.text.trim().isEmpty||lat==null||lng==null||radius==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل اسم المنطقة وإحداثياتها ونصف القطر')));return;}
+  setState(()=>busy=true);
+  try{await Api.call('POST','/zones',{'name':zoneName.text.trim(),'latitude':lat,'longitude':lng,'radiusM':radius});zoneName.clear();await refresh();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تمت إضافة المنطقة الجغرافية')));}
+  catch(e){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> toggleZone(dynamic z)async{try{await Api.call('PATCH','/zones/${z['id']}',{'active':z['active']!=true});await refresh();}catch(e){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
+ Widget field(TextEditingController c,String label,{TextInputType type=TextInputType.text})=>Padding(padding:const EdgeInsets.symmetric(vertical:4),child:TextField(controller:c,keyboardType:type,textAlign:TextAlign.right,decoration:InputDecoration(labelText:label,filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none))));
+ Widget section(String title,IconData icon,List<Widget> children)=>Card(color:Colors.white,elevation:0,margin:const EdgeInsets.only(bottom:12),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18)),child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[Row(children:[Icon(icon,color:orange),const Spacer(),Text(title,style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy))]),const Divider(),...children])));
+ @override Widget build(BuildContext context)=>RefreshIndicator(onRefresh:refresh,child:ListView(padding:const EdgeInsets.all(14),children:[
+  Row(children:[IconButton(onPressed:refresh,icon:const Icon(Icons.refresh,color:blue)),const Spacer(),const Text('الذكاء التشغيلي',style:TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy))]),
+  if(loading)const LinearProgressIndicator(),
+  if(error!=null)Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red)),
+  section('تقييم أداء السائقين',Icons.insights,[
+   const Text('مؤشر يومي مبني على المسافة وانتظام GPS ومدة الدوام؛ للمساعدة في المتابعة وليس حكماً على جودة القيادة.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54,fontSize:12)),
+   if(scores.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('لا توجد بيانات تقييم بعد',textAlign:TextAlign.right))
+   else ...scores.map((d)=>ListTile(contentPadding:EdgeInsets.zero,leading:CircleAvatar(backgroundColor:blue.withOpacity(.1),child:Text('${d['score']}')),title:Text((d['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text('${d['grade']} • ${d['distance_km']} كم • ${d['gps_points']} تحديث GPS • ${(d['shift_minutes'] as num).round()} دقيقة دوام',textAlign:TextAlign.right,style:const TextStyle(fontSize:11)),trailing:Icon(Icons.star,color:(d['score'] as num)>=70?Colors.green:orange)))
+  ]),
+  section('التوزيع الذكي للطلبات',Icons.alt_route,[
+   field(title,'اسم الطلب / رقم الطلب'),
+   Row(children:[Expanded(child:field(jobLng,'خط الطول',type:TextInputType.number)),const SizedBox(width:8),Expanded(child:field(jobLat,'خط العرض',type:TextInputType.number))]),
+   FilledButton.icon(onPressed:busy?null:recommend,icon:const Icon(Icons.auto_awesome),label:const Text('اقتراح أفضل سائق')),
+   if(recommendations.isNotEmpty)...[
+    const SizedBox(height:8),...recommendations.map((d)=>RadioListTile<String>(value:d['id'].toString(),groupValue:selectedDriver,title:Text((d['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text('المسافة ${d['distance_km']} كم • طلبات مفتوحة ${d['open_jobs']} • ملاءمة ${d['recommendation_score']}%',textAlign:TextAlign.right,style:const TextStyle(fontSize:11)),onChanged:(v)=>setState(()=>selectedDriver=v))),
+    FilledButton(onPressed:busy?null:createJob,child:const Text('تأكيد إسناد الطلب'))
+   ],
+   if(recommendations.isEmpty)const Text('أدخل موقع الطلب ثم اطلب الاقتراح. يعتمد الترتيب على قرب السائق وحمله الحالي، مع اشتراط دوام نشط وموقع حديث.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54,fontSize:12)),
+   const Divider(),const Text('الطلبات المسندة حديثاً',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,color:navy)),
+   ...jobs.take(8).map((j)=>ListTile(dense:true,title:Text((j['title']??'طلب').toString(),textAlign:TextAlign.right),subtitle:Text((j['driver_name']??'غير مسند').toString(),textAlign:TextAlign.right),trailing:Icon(j['status']=='completed'?Icons.check_circle:Icons.delivery_dining,color:blue)))
+  ]),
+  section('المناطق الجغرافية',Icons.radar,[
+   const Text('أضف نطاقاً دائرياً بإحداثيات المركز ونصف القطر بالمتر. عند خروج السائق من جميع المناطق النشطة يصل تنبيه للمدير.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54,fontSize:12)),
+   field(zoneName,'اسم المنطقة'),
+   Row(children:[Expanded(child:field(zoneLng,'خط الطول',type:TextInputType.number)),const SizedBox(width:8),Expanded(child:field(zoneLat,'خط العرض',type:TextInputType.number))]),
+   field(zoneRadius,'نصف القطر بالمتر',type:TextInputType.number),
+   FilledButton.icon(onPressed:busy?null:createZone,icon:const Icon(Icons.add_location_alt),label:const Text('إضافة منطقة')),
+   const Divider(),
+   if(zones.isEmpty)const Text('لم تتم إضافة مناطق بعد',textAlign:TextAlign.right),
+   ...zones.map((z)=>ListTile(contentPadding:EdgeInsets.zero,title:Text((z['name']??'منطقة').toString(),textAlign:TextAlign.right),subtitle:Text('نصف القطر ${z['radius_m']} متر',textAlign:TextAlign.right),trailing:Switch(value:z['active']==true,onChanged:(_)=>toggleZone(z)))),
+   const Divider(),const Text('تنبيهات الخروج الأخيرة',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,color:navy)),
+   if(events.isEmpty)const Text('لا توجد تنبيهات خروج مسجلة',textAlign:TextAlign.right),
+   ...events.take(5).map((e)=>ListTile(dense:true,leading:const Icon(Icons.warning_amber,color:Colors.deepOrange),title:Text((e['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text('خارج النطاق • ${e['created_at']}',textAlign:TextAlign.right,style:const TextStyle(fontSize:10))))
+  ])
+ ]));
 }
 
 class ChatPage extends StatefulWidget {

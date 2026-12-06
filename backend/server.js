@@ -1,0 +1,144 @@
+import express from "express";
+import http from "node:http";
+import cors from "cors";
+import pg from "pg";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { Server } from "socket.io";
+import rateLimit from "express-rate-limit";
+
+const { Pool } = pg;
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: process.env.CORS_ORIGIN || "*", methods: ["GET","POST"] } });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL?.includes("railway") ? { rejectUnauthorized: false } : undefined });
+const PORT = Number(process.env.PORT || 8080);
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) console.warn("WARNING: JWT_SECRET is not configured");
+
+app.use(cors({ origin: process.env.CORS_ORIGIN || "*" }));
+app.use(express.json({ limit: "128kb" }));
+app.use("/auth/login", rateLimit({ windowMs: 15 * 60 * 1000, limit: 30 }));
+const auth = (req,res,next) => {
+  try {
+    const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const data = jwt.verify(token, JWT_SECRET);
+    req.user = data; next();
+  } catch { res.status(401).json({ error: "غير مصرح، يرجى تسجيل الدخول" }); }
+};
+const managerOnly = (req,res,next) => req.user?.role === "manager" ? next() : res.status(403).json({error:"هذه العملية للمدير فقط"});
+const asyncRoute = fn => (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next);
+
+async function initDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL, full_name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('manager','driver')),
+      active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS locations (
+      id BIGSERIAL PRIMARY KEY, driver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL,
+      accuracy DOUBLE PRECISION, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS locations_driver_time_idx ON locations(driver_id, recorded_at DESC);
+    CREATE TABLE IF NOT EXISTS messages (
+      id BIGSERIAL PRIMARY KEY, sender_id BIGINT NOT NULL REFERENCES users(id),
+      recipient_id BIGINT NOT NULL REFERENCES users(id), body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), read_at TIMESTAMPTZ
+    );
+  `);
+  const username = process.env.ADMIN_USERNAME;
+  const password = process.env.ADMIN_PASSWORD;
+  if (username && password) {
+    const hash = await bcrypt.hash(password, 12);
+    await pool.query(
+      `INSERT INTO users(username,password_hash,full_name,role) VALUES($1,$2,$3,'manager')
+       ON CONFLICT(username) DO NOTHING`,
+      [username,hash,process.env.ADMIN_FULL_NAME || "مدير النظام"]
+    );
+  }
+}
+const distanceKm = (a,b) => {
+  const rad = n => n * Math.PI / 180;
+  const dLat=rad(b.latitude-a.latitude), dLon=rad(b.longitude-a.longitude);
+  const x=Math.sin(dLat/2)**2 + Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(dLon/2)**2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
+};
+app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
+app.post("/auth/login", asyncRoute(async(req,res)=>{
+  const {username,password}=req.body || {};
+  if(!username || !password) return res.status(400).json({error:"أدخل اسم المستخدم وكلمة المرور"});
+  const q=await pool.query("SELECT * FROM users WHERE username=$1 AND active=TRUE",[String(username).trim()]);
+  const user=q.rows[0];
+  if(!user || !(await bcrypt.compare(String(password),user.password_hash))) return res.status(401).json({error:"بيانات الدخول غير صحيحة"});
+  const token=jwt.sign({id:user.id,username:user.username,role:user.role,fullName:user.full_name},JWT_SECRET,{expiresIn:"14d"});
+  res.json({token,user:{id:user.id,username:user.username,fullName:user.full_name,role:user.role}});
+}));
+app.get("/me",auth,(req,res)=>res.json({user:req.user}));
+app.post("/drivers",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const {username,password,fullName}=req.body || {};
+  if(!username || !password || !fullName || String(password).length<8) return res.status(400).json({error:"أدخل الاسم واسم المستخدم وكلمة مرور من 8 أحرف على الأقل"});
+  const hash=await bcrypt.hash(String(password),12);
+  try {
+    const q=await pool.query("INSERT INTO users(username,password_hash,full_name,role) VALUES($1,$2,$3,'driver') RETURNING id,username,full_name,active,created_at",[String(username).trim(),hash,String(fullName).trim()]);
+    res.status(201).json({driver:q.rows[0]});
+  } catch(e) { if(e.code==="23505") return res.status(409).json({error:"اسم المستخدم مستخدم مسبقاً"}); throw e; }
+}));
+app.get("/drivers",auth,managerOnly,asyncRoute(async(_req,res)=>{
+  const q=await pool.query("SELECT id,username,full_name,active,created_at FROM users WHERE role='driver' ORDER BY id DESC");
+  res.json({drivers:q.rows});
+}));
+app.patch("/drivers/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const active=Boolean(req.body?.active);
+  const q=await pool.query("UPDATE users SET active=$1 WHERE id=$2 AND role='driver' RETURNING id,username,full_name,active",[active,req.params.id]);
+  if(!q.rowCount) return res.status(404).json({error:"السائق غير موجود"});
+  res.json({driver:q.rows[0]});
+}));
+app.post("/locations",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  const {latitude,longitude,accuracy}=req.body || {};
+  if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180) return res.status(400).json({error:"إحداثيات غير صحيحة"});
+  const q=await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy) VALUES($1,$2,$3,$4) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null]);
+  const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
+  io.to("managers").emit("driver:location",point);
+  res.status(201).json({location:point});
+}));
+app.get("/locations/latest",auth,managerOnly,asyncRoute(async(_req,res)=>{
+  const q=await pool.query(`SELECT DISTINCT ON (u.id) u.id AS driver_id,u.full_name,l.latitude,l.longitude,l.accuracy,l.recorded_at
+    FROM users u LEFT JOIN locations l ON l.driver_id=u.id
+    WHERE u.role='driver' AND u.active=TRUE ORDER BY u.id,l.recorded_at DESC`);
+  res.json({locations:q.rows});
+}));
+app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const q=await pool.query(`SELECT latitude,longitude,recorded_at FROM locations
+    WHERE driver_id=$1 AND recorded_at >= date_trunc('day',now()) AND recorded_at < date_trunc('day',now()) + interval '1 day'
+    ORDER BY recorded_at ASC`,[req.params.id]);
+  let km=0; for(let i=1;i<q.rows.length;i++) km+=distanceKm(q.rows[i-1],q.rows[i]);
+  res.json({driverId:Number(req.params.id),points:q.rows.length,distanceKm:Number(km.toFixed(3)),date:new Date().toISOString().slice(0,10)});
+}));
+app.post("/messages",auth,asyncRoute(async(req,res)=>{
+  const {recipientId,body}=req.body || {};
+  if(!recipientId || !body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
+  const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
+  if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
+  if(req.user.role==="driver" && recipient.rows[0].role!=="manager") return res.status(403).json({error:"يمكن للسائق مراسلة الإدارة فقط"});
+  const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
+  io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
+  res.status(201).json({message:q.rows[0]});
+}));
+app.get("/messages",auth,asyncRoute(async(req,res)=>{
+  const q=await pool.query("SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE m.sender_id=$1 OR m.recipient_id=$1 ORDER BY m.created_at DESC LIMIT 100",[req.user.id]);
+  res.json({messages:q.rows});
+}));
+io.use((socket,next)=>{
+  try { socket.user=jwt.verify(socket.handshake.auth?.token,JWT_SECRET); next(); }
+  catch { next(new Error("unauthorized")); }
+});
+io.on("connection",socket=>{
+  if(socket.user.role==="manager") socket.join("managers");
+  socket.join(`user:${socket.user.id}`);
+});
+app.use((err,_req,res,_next)=>{ console.error(err); res.status(500).json({error:"حدث خطأ داخلي"}); });
+initDb().then(()=>server.listen(PORT,"0.0.0.0",()=>console.log(`TRKE1 API listening on ${PORT}`))).catch(e=>{console.error("Database initialization failed",e);process.exit(1);});

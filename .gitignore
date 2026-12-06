@@ -1,0 +1,8 @@
+node_modules/
+.env
+.dart_tool/
+.packages
+build/
+.dart_tool/
+.idea/
+*.iml

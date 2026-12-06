@@ -27,7 +27,7 @@ final localAuth=LocalAuthentication();
 Future<void> main() async {
  WidgetsFlutterBinding.ensureInitialized();
  final preferences=await SharedPreferences.getInstance();
- appThemeMode.value=preferences.getBool('trke1_dark_theme')==true?ThemeMode.dark:ThemeMode.light;
+ appThemeMode.value=preferences.getBool('trke1_dark_theme')==false?ThemeMode.light:ThemeMode.dark;
  appLocale.value=Locale(preferences.getString('trke1_language')??'ar');
  final saved=await secureStore.read(key:'trke1_session_token');
  final bioEnabled=await secureStore.read(key:'trke1_biometric_enabled')=='true';
@@ -176,12 +176,43 @@ class _ManagerState extends State<ManagerPage>{
   }
   
   @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'إعدادات دوام السائقين',onPressed:driverWorkSettings,icon:const Icon(Icons.settings)),IconButton(tooltip:'تغيير اللغة',onPressed:toggleAppLanguage,icon:const Icon(Icons.language)),IconButton(tooltip:'الوضع الليلي/النهاري',onPressed:toggleAppTheme,icon:Icon(appThemeMode.value==ThemeMode.dark?Icons.light_mode:Icons.dark_mode)),IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='out')logout(context);else manageBiometrics(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'الذكاء') ]));}
- Widget home(){final active=drivers.where((d)=>d['active']==true).length;final online=locations.length;final total=distances.values.fold<double>(0,(a,b)=>a+b);return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
- Text('مرحباً، '+(Api.user?['fullName']??'المدير').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const Text('إليك ملخص حركة أسطولك اليوم',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:16),
- Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:const Row(children:[Icon(Icons.route,color:orange,size:45),Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('لوحة تحكم TRKE1',style:TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.bold)),Text('إدارة التوصيل بذكاء وسهولة',style:TextStyle(color:Colors.white70))])])),
- const SizedBox(height:14),GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:10,crossAxisSpacing:10,childAspectRatio:1.55,children:[stat('إجمالي السائقين',drivers.length.toString(),Icons.groups,blue),stat('حسابات نشطة',active.toString(),Icons.verified_user,Colors.green),stat('مواقع مستلمة',online.toString(),Icons.my_location,orange),stat('مسافة اليوم',total.toStringAsFixed(1)+' كم',Icons.route,Colors.deepPurple)]),
- const SizedBox(height:18),Row(children:[TextButton(onPressed:()=>setState(()=>tab=1),child:const Text('عرض الخريطة')),const Spacer(),const Text('آخر مواقع السائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))]),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),if(locations.isEmpty)empty('لا توجد مواقع مستلمة بعد','ستظهر المواقع عند بدء السائقين للتتبع.'),...locations.take(5).map(locationTile)
- ]));}
+ Widget home(){
+  final active=drivers.where((d)=>d['active']==true).length;
+  final online=locations.length;
+  final total=distances.values.fold<double>(0,(a,b)=>a+b);
+  Widget tile(String label,String value,IconData icon,Color color)=>Container(
+   width:112,padding:const EdgeInsets.all(13),
+   decoration:BoxDecoration(color:color,borderRadius:BorderRadius.circular(18),boxShadow:[BoxShadow(color:color.withOpacity(.18),blurRadius:10,offset:const Offset(0,4))]),
+   child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+    Icon(icon,color:Colors.white,size:23),const SizedBox(height:9),
+    Text(value,style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900)),
+    Text(label,textAlign:TextAlign.right,style:const TextStyle(color:Colors.white,fontSize:11,fontWeight:FontWeight.w600))
+   ])
+  );
+  return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.fromLTRB(14,12,14,18),children:[
+   Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,colors:[Color(0xff06152f),Color(0xff123c70)]),borderRadius:BorderRadius.circular(23),border:Border.all(color:orange.withOpacity(.35))),child:Row(children:[
+    Container(width:54,height:54,decoration:BoxDecoration(color:orange,borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.delivery_dining,color:navy,size:36)),
+    const Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+     const Text('TRKE1',style:TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.w900,letterSpacing:1)),
+     Text('مرحباً، ${(Api.user?['fullName']??'المدير').toString()}',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)),
+     const Text('لوحة التحكم الرئيسية',style:TextStyle(color:Colors.white70,fontSize:11))
+    ])
+   ])),
+   const SizedBox(height:17),
+   Row(children:[TextButton.icon(onPressed:()=>setState(()=>tab=1),icon:const Icon(Icons.arrow_back_ios,size:13),label:const Text('عرض الخريطة')),const Spacer(),const Text('ملخص الأسطول اليوم',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy))]),
+   SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+    tile('سائقون نشطون',active.toString(),Icons.delivery_dining,const Color(0xff0868d9)),
+    const SizedBox(width:9),tile('إجمالي السائقين',drivers.length.toString(),Icons.groups,const Color(0xff07965b)),
+    const SizedBox(width:9),tile('مواقع مستلمة',online.toString(),Icons.location_on,orange),
+    const SizedBox(width:9),tile('مسافة اليوم',total.toStringAsFixed(1)+' كم',Icons.route,const Color(0xff6844c7))
+   ])),
+   const SizedBox(height:20),
+   Row(children:[TextButton(onPressed:()=>setState(()=>tab=2),child:const Text('إدارة السائقين')),const Spacer(),const Text('السائقون على الطريق',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy))]),
+   if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+   if(locations.isEmpty)empty('لا توجد مواقع مستلمة بعد','ستظهر مواقع السائقين هنا عند تشغيل GPS.'),
+   ...locations.take(6).map(locationTile)
+  ]));
+ }
  Widget stat(String t,String v,IconData i,Color color)=>Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(17)),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Icon(i,color:color,size:25),Text(v,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w900,color:navy)),Text(t,style:const TextStyle(color:Colors.black54,fontSize:12))]));
  Widget empty(String t,String s)=>Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[const Icon(Icons.location_searching,color:blue,size:36),Text(t,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))]));
  Widget locationTile(dynamic l){final t=DateTime.tryParse((l['recorded_at']??'').toString())?.toLocal();return Card(color:Colors.white,elevation:0,child:ListTile(leading:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue)),title:Text((l['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right),trailing:const Icon(Icons.circle,color:Colors.green,size:10)));}
@@ -468,13 +499,13 @@ class _ChatPageState extends State<ChatPage> {
     Text(otherTyping?t('يكتب الآن...','typing...'):t('متصل بالمحادثة','Chat active'),style:const TextStyle(fontSize:10,color:Colors.white70))
    ]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
    body:Column(children:[
-    Container(width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:14,vertical:9),color:const Color(0xffe8f0ff),child:const Text('تواصل سريع بين الإدارة والسائق • لا تشارك كلمات المرور أو بيانات حساسة',textAlign:TextAlign.right,style:TextStyle(fontSize:11,color:navy))),
+    Container(width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:14,vertical:9),decoration:const BoxDecoration(gradient:LinearGradient(colors:[Color(0xffeaf2ff),Color(0xfffff1df)])),child:const Text('تواصل سريع بين الإدارة والسائق • لا تشارك كلمات المرور أو بيانات حساسة',textAlign:TextAlign.right,style:TextStyle(fontSize:11,color:navy))),
     if(error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(error!,style:const TextStyle(color:Colors.red))),
     Expanded(child:messages.isEmpty?const Center(child:Text('لا توجد رسائل بعد. ابدأ المحادثة الآن.',style:TextStyle(color:Colors.black54))):ListView.builder(controller:scroll,padding:const EdgeInsets.all(12),itemCount:messages.length,itemBuilder:(c,i){
      final m=messages[i];
      final mine=m['sender_id'].toString()==myId.toString();
      final when=DateTime.tryParse((m['created_at']??'').toString())?.toLocal();
-     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):Colors.white,borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):const Color(0xffedf2fa),borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
       Text((m['body']??'').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:15,color:navy)),
       const SizedBox(height:4),Text(when==null?'':TimeOfDay.fromDateTime(when).format(context),style:const TextStyle(fontSize:10,color:Colors.black54))
      ])));
@@ -527,7 +558,7 @@ class _DriverState extends State<DriverPage>{
  Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),child:Column(children:[Icon(tracking?Icons.gps_fixed:Icons.gps_off,color:tracking?Colors.green:orange,size:48),Text(tracking?'أنت ترسل موقعك الآن':'خدمة GPS',style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy)),Text(status,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54)),const SizedBox(height:12),SizedBox(width:double.infinity,height:50,child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:orange,foregroundColor:navy),onPressed:busy||tracking||!activeShift?null:toggle,icon:busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.gps_fixed),label:Text(busy?'يرجى الانتظار':tracking?'GPS يعمل — لا يمكن إيقافه أثناء الشفت':activeShift?'بدء GPS':'GPS متاح أثناء الشفت فقط')))])),
  const SizedBox(height:12),Row(children:[Expanded(child:metric('المسافة منذ التشغيل',km.toStringAsFixed(2)+' كم',Icons.route)),const SizedBox(width:8),Expanded(child:metric('دقة GPS',current==null?'--':current!.accuracy.toStringAsFixed(0)+' م',Icons.my_location))]),
  const SizedBox(height:12),const Text('موقعك المباشر على الخريطة',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:8),
- SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:FlutterMap(key:ValueKey(current==null?'no-location':current!.latitude.toString()+','+current!.longitude.toString()),options:MapOptions(initialCenter:center,initialZoom:current==null?11:16),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),if(current!=null)MarkerLayer(markers:[Marker(point:center,width:70,height:70,child:const Column(children:[Icon(Icons.my_location,color:blue,size:38),Text('موقعي',style:TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:11))]))]),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])]))),
+ SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:FlutterMap(key:ValueKey(current==null?'no-location':current!.latitude.toString()+','+current!.longitude.toString()),options:MapOptions(initialCenter:center,initialZoom:current==null?11:16),children:[TileLayer(urlTemplate:'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',userAgentPackageName:'com.trke1.app'),if(current!=null)MarkerLayer(markers:[Marker(point:center,width:70,height:70,child:const Column(children:[Icon(Icons.my_location,color:blue,size:38),Text('موقعي',style:TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:11))]))]),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])]))),
  if(current!=null)Card(color:Colors.white,elevation:0,child:ListTile(leading:const Icon(Icons.location_on,color:orange),title:const Text('آخر إحداثيات'),subtitle:Text(current!.latitude.toStringAsFixed(5)+', '+current!.longitude.toStringAsFixed(5),textAlign:TextAlign.right))),
  const Padding(padding:EdgeInsets.only(top:12),child:Text('اترك التطبيق مفتوحاً أثناء العمل لضمان استمرار إرسال الموقع. التتبع في الخلفية أو بعد إغلاق التطبيق غير مفعّل في هذا الإصدار.',textAlign:TextAlign.center,style:TextStyle(color:Colors.black54,fontSize:12)))
  ]));}

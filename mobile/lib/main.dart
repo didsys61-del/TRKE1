@@ -43,10 +43,11 @@ class _LoginState extends State<LoginPage>{
 }
 class ManagerPage extends StatefulWidget{const ManagerPage({super.key});@override State<ManagerPage> createState()=>_ManagerState();}
 class _ManagerState extends State<ManagerPage>{
- List<dynamic> drivers=[],locations=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;
- @override void initState(){super.initState();load();timer=Timer.periodic(const Duration(seconds:5),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.connect();}
+ List<dynamic> drivers=[],locations=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;List<Map<String,dynamic>> reportRows=[];String reportDate=DateTime.now().toString().substring(0,10);bool reportLoading=false;String? reportError;
+ @override void initState(){super.initState();load();loadReports();timer=Timer.periodic(const Duration(seconds:5),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.connect();}
  @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
  Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,distances=dist,error=null});}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
+ Future<void> loadReports()async{if(reportLoading)return;setState(()=>{reportLoading=true,reportError=null});try{final rows=await Future.wait(drivers.map((d)async{final x=await Api.call('GET','/drivers/${d['id']}/daily-report?date=$reportDate');return Map<String,dynamic>.from(x);}));if(mounted)setState(()=>reportRows=rows);}catch(e){if(mounted)setState(()=>reportError=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>reportLoading=false);}}
  Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
  Future<void> scheduleShift(dynamic d) async {
@@ -165,7 +166,47 @@ class _ManagerState extends State<ManagerPage>{
       ),
     );
   }
- Widget reports(){final total=distances.values.fold<double>(0,(a,b)=>a+b);final sorted=[...drivers]..sort((a,b)=>(distances[b['id'].toString()]??0).compareTo(distances[a['id'].toString()]??0));return ListView(padding:const EdgeInsets.all(16),children:[const Text('تقارير الأداء اليومية',textAlign:TextAlign.right,style:TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:14),Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Text('إجمالي المسافة المقطوعة',style:TextStyle(color:Colors.white70)),Text(total.toStringAsFixed(2)+' كم',style:const TextStyle(color:Colors.white,fontSize:32,fontWeight:FontWeight.w900)),Text('عدد السائقين: '+drivers.length.toString(),style:const TextStyle(color:Colors.white70))])),const SizedBox(height:18),const Text('ترتيب السائقين حسب المسافة',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),...sorted.map((d)=>Card(color:Colors.white,elevation:0,child:ListTile(leading:Text((distances[d['id'].toString()]??0).toStringAsFixed(2)+' كم',style:const TextStyle(color:blue,fontWeight:FontWeight.bold)),title:Text(d['full_name'].toString(),textAlign:TextAlign.right),subtitle:Text('@'+d['username'].toString(),textAlign:TextAlign.right),trailing:const Icon(Icons.person_outline))))]);}
+ Widget reports(){
+  final total=reportRows.fold<double>(0,(a,b)=>a+((b['distanceKm'] as num?)?.toDouble()??0));
+  return ListView(padding:const EdgeInsets.all(16),children:[
+   Row(children:[IconButton(onPressed:loadReports,icon:const Icon(Icons.refresh,color:blue)),const Spacer(),const Text('التقرير اليومي لكل سائق',textAlign:TextAlign.right,style:TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy))]),
+   const SizedBox(height:8),
+   Card(color:Colors.white,elevation:0,child:Padding(padding:const EdgeInsets.all(14),child:Row(children:[Expanded(child:Text(reportDate,textAlign:TextAlign.right,style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),FilledButton.icon(onPressed:pickReportDate,icon:const Icon(Icons.calendar_month),label:const Text('اختيار اليوم'))]))),
+   const SizedBox(height:10),
+   Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(18)),child:Row(children:[const Icon(Icons.route,color:orange,size:38),const Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[const Text('إجمالي مسافة الأسطول',style:TextStyle(color:Colors.white70)),Text(total.toStringAsFixed(2)+' كم',style:const TextStyle(color:Colors.white,fontSize:27,fontWeight:FontWeight.w900)),Text('تقارير محمّلة: ${reportRows.length}',style:const TextStyle(color:Colors.white70))])])),
+   const SizedBox(height:14),
+   if(reportLoading)const Center(child:Padding(padding:EdgeInsets.all(25),child:CircularProgressIndicator()))
+   else if(reportError!=null)Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:const Color(0xffffe8e8),borderRadius:BorderRadius.circular(14)),child:Text(reportError!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red)))
+   else if(reportRows.isEmpty)empty('لا توجد بيانات لهذا اليوم','ستظهر تقارير السائقين عند وصول نقاط GPS خلال اليوم المحدد.')
+   else ...reportRows.map((r)=>dailyDriverCard(r))
+  ]);
+ }
+ Widget dailyDriverCard(Map<String,dynamic> r){
+  final km=(r['distanceKm'] as num? ??0).toDouble(),stops=(r['stopCount'] as num? ??0).toInt(),stopMin=(r['stopMinutes'] as num? ??0).toInt(),shiftMin=(r['shiftMinutes'] as num? ??0).toInt(),points=(r['points'] as num? ??0).toInt();
+  final active=r['driver']?['active']==true;
+  return Card(color:Colors.white,elevation:0,margin:const EdgeInsets.only(bottom:12),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18)),child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+   Row(children:[CircleAvatar(backgroundColor:active?const Color(0xffe7f7ee):const Color(0xffffe8e8),child:Icon(Icons.delivery_dining,color:active?Colors.green:Colors.red)),const Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text((r['driver']?['full_name']??'سائق').toString(),style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy)),Text('@${r['driver']?['username']??''}',style:const TextStyle(color:Colors.black54,fontSize:12))])]),
+   const SizedBox(height:12),
+   GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:8,crossAxisSpacing:8,childAspectRatio:1.8,children:[
+    reportMetric('المسافة',km.toStringAsFixed(2)+' كم',Icons.route,blue),
+    reportMetric('مدة التوقف',formatMinutes(stopMin),Icons.pause_circle_filled,orange),
+    reportMetric('مدة الدوام',formatMinutes(shiftMin),Icons.work_history,Colors.green),
+    reportMetric('عدد التوقفات',stops.toString(),Icons.location_off,Colors.deepPurple),
+    reportMetric('نقاط GPS',points.toString(),Icons.my_location,Colors.teal),
+    reportMetric('عدد الشفتات',(r['shiftCount']??0).toString(),Icons.event_available,Colors.indigo),
+   ]),
+   const SizedBox(height:8),
+   if(r['firstLocationAt']!=null)Text('أول تسجيل: ${formatReportTime(r['firstLocationAt'])}',textAlign:TextAlign.right,style:const TextStyle(color:Colors.teal,fontSize:12)),
+   if(r['lastLocationAt']!=null)Text('آخر تسجيل: ${formatReportTime(r['lastLocationAt'])}',textAlign:TextAlign.right,style:const TextStyle(color:Colors.teal,fontSize:12)),
+   if(r['lastLocation']!=null)Text('آخر إحداثيات: ${(r['lastLocation']['latitude'] as num).toStringAsFixed(5)}, ${(r['lastLocation']['longitude'] as num).toStringAsFixed(5)}',textAlign:TextAlign.right,style:const TextStyle(color:Colors.black54,fontSize:11)),
+   const SizedBox(height:6),const Text('التوقفات تقديرية وتعتمد على استمرار وصول GPS وثبات الموقع 5 دقائق أو أكثر.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black45,fontSize:10))
+  ])));
+ }
+ Widget reportMetric(String label,String value,IconData icon,Color color)=>Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:color.withOpacity(.09),borderRadius:BorderRadius.circular(13),border:Border.all(color:color.withOpacity(.22))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.center,children:[Icon(icon,color:color,size:20),const Spacer(),Text(value,style:TextStyle(color:color,fontWeight:FontWeight.w900,fontSize:17)),Text(label,style:const TextStyle(color:Colors.black54,fontSize:11))]));
+ String formatMinutes(int n)=>n>=60?'${n~/60} س ${n%60} د':'$n دقيقة';
+ String formatReportTime(dynamic value){final d=DateTime.tryParse(value.toString())?.toLocal();return d==null?'--':d.hour.toString().padLeft(2,'0')+':'+d.minute.toString().padLeft(2,'0');}
+ Future<void> pickReportDate()async{final picked=await showDatePicker(context:context,initialDate:DateTime.tryParse(reportDate)??DateTime.now(),firstDate:DateTime.now().subtract(const Duration(days:365)),lastDate:DateTime.now());if(picked==null||!mounted)return;setState(()=>reportDate='${picked.year.toString().padLeft(4,'0')}-${picked.month.toString().padLeft(2,'0')}-${picked.day.toString().padLeft(2,'0')}');await loadReports();}
+
 }
 
 class ChatPage extends StatefulWidget {

@@ -34,6 +34,15 @@ jobs:
           if "ACCESS_FINE_LOCATION" not in s:
               s = s.replace(marker, marker + "\n    " + permissions)
               p.write_text(s)
+          biometric = '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
+          if "USE_BIOMETRIC" not in s:
+              s = s.replace(marker, marker + "\\n    " + biometric)
+          p.write_text(s)
+          for main_activity in Path("android/app/src/main").rglob("MainActivity.kt"):
+              code = main_activity.read_text()
+              code = code.replace("import io.flutter.embedding.android.FlutterActivity", "import io.flutter.embedding.android.FlutterFragmentActivity")
+              code = code.replace(": FlutterActivity()", ": FlutterFragmentActivity()")
+              main_activity.write_text(code)
           PY
       - name: Install dependencies
         run: flutter pub get

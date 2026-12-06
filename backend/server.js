@@ -62,6 +62,24 @@ async function initDb() {
       recipient_id BIGINT NOT NULL REFERENCES users(id), body TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), read_at TIMESTAMPTZ
     );
+    CREATE TABLE IF NOT EXISTS geo_zones (
+      id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, latitude DOUBLE PRECISION NOT NULL,
+      longitude DOUBLE PRECISION NOT NULL, radius_m INTEGER NOT NULL CHECK(radius_m BETWEEN 50 AND 50000),
+      active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS geofence_events (
+      id BIGSERIAL PRIMARY KEY, driver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      zone_id BIGINT REFERENCES geo_zones(id) ON DELETE SET NULL, event_type TEXT NOT NULL,
+      latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS delivery_jobs (
+      id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, latitude DOUBLE PRECISION NOT NULL,
+      longitude DOUBLE PRECISION NOT NULL, assigned_driver_id BIGINT REFERENCES users(id),
+      status TEXT NOT NULL DEFAULT 'assigned' CHECK(status IN ('assigned','completed','cancelled')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS delivery_jobs_driver_status_idx ON delivery_jobs(assigned_driver_id,status);
   `);
   const username = process.env.ADMIN_USERNAME;
   const password = process.env.ADMIN_PASSWORD;
@@ -254,5 +272,86 @@ io.on("connection",socket=>{
   if(socket.user.role==="manager") socket.join("managers");
   socket.join(`user:${socket.user.id}`);
 });
+
+// Smart driver performance: transparent operational indicators derived from existing GPS and shift records.
+app.get("/analytics/performance",auth,managerOnly,asyncRoute(async(_req,res)=>{
+ const q=await pool.query(`SELECT u.id,u.full_name,u.active,
+   COUNT(l.id)::int AS gps_points,
+   COALESCE(SUM(CASE WHEN l.prev_lat IS NULL THEN 0 ELSE 0 END),0) AS unused,
+   COALESCE((SELECT SUM(distance_segment) FROM (
+     SELECT 6371*2*ASIN(SQRT(LEAST(1,
+       POWER(SIN(RADIANS((b.latitude-a.latitude)/2)),2)+COS(RADIANS(a.latitude))*COS(RADIANS(b.latitude))*POWER(SIN(RADIANS((b.longitude-a.longitude)/2)),2)
+     ))) AS distance_segment
+     FROM locations a JOIN locations b ON b.driver_id=a.driver_id AND b.recorded_at>a.recorded_at
+       AND b.recorded_at=(SELECT MIN(c.recorded_at) FROM locations c WHERE c.driver_id=a.driver_id AND c.recorded_at>a.recorded_at)
+     WHERE a.driver_id=u.id AND a.recorded_at>=date_trunc('day',NOW())
+       AND b.recorded_at<date_trunc('day',NOW())+interval '1 day'
+   ) segments),0) AS distance_km,
+   COALESCE((SELECT SUM(EXTRACT(EPOCH FROM (LEAST(COALESCE(ended_at,end_at),NOW())-GREATEST(start_at,date_trunc('day',NOW()))))/60)
+     FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.start_at<date_trunc('day',NOW())+interval '1 day'
+     AND COALESCE(ended_at,end_at)>date_trunc('day',NOW())),0) AS shift_minutes,
+   (SELECT COUNT(*)::int FROM delivery_jobs j WHERE j.assigned_driver_id=u.id AND j.status='assigned') AS open_jobs
+   FROM users u LEFT JOIN locations l ON l.driver_id=u.id AND l.recorded_at>=date_trunc('day',NOW())
+   WHERE u.role='driver' GROUP BY u.id ORDER BY u.id`);
+ const drivers=q.rows.map(d=>{
+  const km=Number(d.distance_km||0),points=Number(d.gps_points||0),mins=Number(d.shift_minutes||0);
+  const distanceScore=Math.min(100,km/20*100),trackingScore=Math.min(100,points/60*100),attendanceScore=Math.min(100,mins/480*100);
+  const score=Math.round(distanceScore*.35+trackingScore*.30+attendanceScore*.35);
+  return {...d,distance_km:Number(km.toFixed(2)),score,grade:score>=85?"ممتاز":score>=70?"جيد جداً":score>=50?"جيد":"يحتاج متابعة"};
+ });
+ res.json({drivers,method:"تقييم تشغيلي يومي: المسافة 35%، انتظام GPS 30%، مدة الدوام 35%. لا يُعد حكماً على جودة القيادة."});
+}));
+app.get("/zones",auth,managerOnly,asyncRoute(async(_req,res)=>{
+ const q=await pool.query("SELECT * FROM geo_zones ORDER BY id DESC");
+ res.json({zones:q.rows});
+}));
+app.post("/zones",auth,managerOnly,asyncRoute(async(req,res)=>{
+ const {name,latitude,longitude,radiusM}=req.body||{};
+ if(!String(name||"").trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)||!Number.isInteger(radiusM)||radiusM<50||radiusM>50000)
+  return res.status(400).json({error:"أدخل اسم المنطقة وإحداثيات صحيحة ونطاقاً بين 50 و50000 متر"});
+ const q=await pool.query("INSERT INTO geo_zones(name,latitude,longitude,radius_m) VALUES($1,$2,$3,$4) RETURNING *",[String(name).trim(),latitude,longitude,radiusM]);
+ res.status(201).json({zone:q.rows[0]});
+}));
+app.patch("/zones/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
+ const active=Boolean(req.body?.active);
+ const q=await pool.query("UPDATE geo_zones SET active=$1 WHERE id=$2 RETURNING *",[active,req.params.id]);
+ if(!q.rowCount)return res.status(404).json({error:"المنطقة غير موجودة"});
+ res.json({zone:q.rows[0]});
+}));
+app.get("/geofence/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
+ const q=await pool.query(`SELECT e.*,u.full_name,z.name AS zone_name FROM geofence_events e
+  JOIN users u ON u.id=e.driver_id LEFT JOIN geo_zones z ON z.id=e.zone_id
+  ORDER BY e.created_at DESC LIMIT 100`);
+ res.json({events:q.rows});
+}));
+app.get("/dispatch/recommend",auth,managerOnly,asyncRoute(async(req,res)=>{
+ const lat=Number(req.query.latitude),lng=Number(req.query.longitude);
+ if(!Number.isFinite(lat)||!Number.isFinite(lng)||lat < -90||lat>90||lng < -180||lng>180)
+  return res.status(400).json({error:"أدخل إحداثيات موقع الطلب"});
+ const q=await pool.query(`SELECT u.id,u.full_name,l.latitude,l.longitude,l.recorded_at,
+  (SELECT COUNT(*)::int FROM delivery_jobs j WHERE j.assigned_driver_id=u.id AND j.status='assigned') AS open_jobs
+  FROM users u JOIN LATERAL (SELECT latitude,longitude,recorded_at FROM locations WHERE driver_id=u.id ORDER BY recorded_at DESC LIMIT 1) l ON TRUE
+  WHERE u.role='driver' AND u.active=TRUE AND l.recorded_at>NOW()-interval '3 minutes'
+  AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())`);
+ const rows=q.rows.map(d=>({...d,distance_km:Number(distanceKm({latitude:lat,longitude:lng},{latitude:Number(d.latitude),longitude:Number(d.longitude)}).toFixed(2))}));
+ rows.sort((a,b)=>(a.distance_km+a.open_jobs*2)-(b.distance_km+b.open_jobs*2));
+ res.json({drivers:rows.map((d,i)=>({...d,recommendation_score:Math.max(0,Math.round(100-(d.distance_km*2+d.open_jobs*10))),rank:i+1})),rule:"الأقرب أولاً مع تخفيض الأفضلية بمقدار الحمل الحالي. يشترط حساب نشط وشفت جارٍ وموقع حديث خلال 3 دقائق."});
+}));
+app.get("/dispatch/jobs",auth,managerOnly,asyncRoute(async(_req,res)=>{
+ const q=await pool.query(`SELECT j.*,u.full_name AS driver_name FROM delivery_jobs j LEFT JOIN users u ON u.id=j.assigned_driver_id ORDER BY j.created_at DESC LIMIT 100`);
+ res.json({jobs:q.rows});
+}));
+app.post("/dispatch/jobs",auth,managerOnly,asyncRoute(async(req,res)=>{
+ const {title,latitude,longitude,driverId}=req.body||{};
+ if(!String(title||"").trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)||!driverId)
+  return res.status(400).json({error:"بيانات الطلب أو السائق غير مكتملة"});
+ const driver=await pool.query(`SELECT u.id FROM users u WHERE u.id=$1 AND u.role='driver' AND u.active=TRUE
+  AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())
+  AND EXISTS(SELECT 1 FROM locations l WHERE l.driver_id=u.id AND l.recorded_at>NOW()-interval '3 minutes')`,[driverId]);
+ if(!driver.rowCount)return res.status(409).json({error:"السائق لم يعد مؤهلاً: تحقق من نشاطه ودوامه وآخر موقع"});
+ const q=await pool.query("INSERT INTO delivery_jobs(title,latitude,longitude,assigned_driver_id) VALUES($1,$2,$3,$4) RETURNING *",[String(title).trim(),latitude,longitude,driverId]);
+ res.status(201).json({job:q.rows[0]});
+}));
+
 app.use((err,_req,res,_next)=>{ console.error(err); res.status(500).json({error:"حدث خطأ داخلي"}); });
 initDb().then(()=>server.listen(PORT,"0.0.0.0",()=>console.log(`TRKE1 API listening on ${PORT}`))).catch(e=>{console.error("Database initialization failed",e);process.exit(1);});

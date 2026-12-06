@@ -39,7 +39,7 @@ jobs:
         run: flutter pub get
       - name: Build release APK
         env:
-          API_URL: ${{ secrets.RAILWAY_API_URL }}
+          API_URL: https://trke1-backend-production.up.railway.app
         run: flutter build apk --release --dart-define=API_URL=${API_URL}
       - uses: actions/upload-artifact@v4
         with:

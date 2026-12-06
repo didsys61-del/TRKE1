@@ -96,46 +96,27 @@ class _ManagerState extends State<ManagerPage>{
   }
 
   Future<void> scheduleShift(dynamic d) async {
-   final today=baghdadNow();
-   Map<String,dynamic>? existing;
-   try {
-    final current=await Api.call('GET','/drivers/${d['id']}/shifts/current');
-    if(current['shift']!=null) existing=Map<String,dynamic>.from(current['shift']);
-   } catch (_) {}
-   if(!mounted)return;
-   final oldStart=existing==null?null:baghdadDateTime(existing['start_at']);
-   final oldEnd=existing==null?null:baghdadDateTime(existing['end_at']);
-   final minDate=DateTime(today.year,today.month,today.day);
-   final firstAllowed=oldStart!=null&&oldStart.isBefore(minDate)?DateTime(oldStart.year,oldStart.month,oldStart.day):minDate;
-   final initialStart=oldStart??minDate;
-   final startDate=await showDatePicker(context:context,initialDate:initialStart,firstDate:firstAllowed,lastDate:today.add(const Duration(days:365)),helpText:'تاريخ بداية الدوام');
-   if(startDate==null||!mounted)return;
-   final st=await showTimePicker(context:context,initialTime:oldStart==null?const TimeOfDay(hour:13,minute:0):TimeOfDay(hour:oldStart.hour,minute:oldStart.minute),helpText:'وقت بداية الدوام');
-   if(st==null||!mounted)return;
-   final start=DateTime(startDate.year,startDate.month,startDate.day,st.hour,st.minute);
-   final suggestedEnd=start.add(const Duration(hours:8));
-   final oldEndDate=oldEnd==null?null:DateTime(oldEnd.year,oldEnd.month,oldEnd.day);
-   final endInitial=oldEndDate!=null&&oldEndDate.isAfter(DateTime(start.year,start.month,start.day))?oldEndDate:DateTime(suggestedEnd.year,suggestedEnd.month,suggestedEnd.day);
-   final endDate=await showDatePicker(context:context,initialDate:endInitial,firstDate:DateTime(start.year,start.month,start.day),lastDate:start.add(const Duration(days:366)),helpText:'تاريخ نهاية الدوام');
-   if(endDate==null||!mounted)return;
-   final et=await showTimePicker(context:context,initialTime:oldEnd==null?TimeOfDay(hour:suggestedEnd.hour,minute:suggestedEnd.minute):TimeOfDay(hour:oldEnd.hour,minute:oldEnd.minute),helpText:'وقت نهاية الدوام');
-   if(et==null||!mounted)return;
-   final end=DateTime(endDate.year,endDate.month,endDate.day,et.hour,et.minute);
-   if(!end.isAfter(start)){
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('وقت النهاية يجب أن يكون بعد وقت البداية. اختر تاريخاً أو وقتاً لاحقاً.')));
+   TimeOfDay parseTime(dynamic value,TimeOfDay fallback){
+    if(value==null)return fallback;
+    final p=value.toString().substring(0,5).split(':');
+    return TimeOfDay(hour:int.tryParse(p[0])??fallback.hour,minute:int.tryParse(p[1])??fallback.minute);
+   }
+   String formatTime(TimeOfDay t)=>t.hour.toString().padLeft(2,'0')+':'+t.minute.toString().padLeft(2,'0');
+   final start=await showTimePicker(context:context,initialTime:parseTime(d['work_start_time'],const TimeOfDay(hour:13,minute:0)),helpText:'وقت بداية الدوام — توقيت بغداد');
+   if(start==null||!mounted)return;
+   final end=await showTimePicker(context:context,initialTime:parseTime(d['work_end_time'],const TimeOfDay(hour:1,minute:0)),helpText:'وقت نهاية الدوام — توقيت بغداد');
+   if(end==null||!mounted)return;
+   if(start.hour==end.hour&&start.minute==end.minute){
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('يجب أن يختلف وقت نهاية الدوام عن وقت البداية.')));
     return;
    }
-   try {
-    await Api.call('POST','/drivers/'+d['id'].toString()+'/shifts',{'startAt':baghdadToUtc(start).toIso8601String(),'endAt':baghdadToUtc(end).toIso8601String()});
-    if(mounted){
-     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(existing==null?'تم تحديد دوام ${d['full_name']??d['fullName']??'السائق'} بنجاح':'تم تحديث دوام ${d['full_name']??d['fullName']??'السائق'} بنجاح')));
-     await load();
-    }
-   } catch(e) {
-    if(mounted){
-     final message=e.toString().replaceFirst('Exception: ','');
-     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));
-    }
+   try{
+    await Api.call('PATCH','/drivers/'+d['id'].toString()+'/work-hours',{'startTime':formatTime(start),'endTime':formatTime(end)});
+    if(!mounted)return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم حفظ دوام '+(d['full_name']??d['fullName']??'السائق').toString()+' اليومي بتوقيت بغداد')));
+    await load();
+   }catch(e){
+    if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));
    }
   }
   
@@ -224,6 +205,7 @@ class _ManagerState extends State<ManagerPage>{
                     const Spacer(),
                     Text(d['active'] == true ? (seen ? 'أرسل موقعاً' : 'نشط') : 'معطّل',
                       style: TextStyle(color: d['active'] == true ? Colors.green : Colors.red)),
+                    Text((d['work_start_time']??'--:--').toString().substring(0,5)+' - '+(d['work_end_time']??'--:--').toString().substring(0,5),style:const TextStyle(color:navy,fontSize:10)),
                     IconButton(tooltip:'تحديد وقت الدوام',onPressed:()=>scheduleShift(d),icon:const Icon(Icons.schedule,color:orange)),
                     IconButton(tooltip:'محادثة مع السائق',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ChatPage(otherId:d['id'],otherName:d['full_name'].toString()))),icon:const Icon(Icons.chat_bubble_outline,color:blue))
                   ]),
@@ -459,7 +441,7 @@ class _DriverState extends State<DriverPage>{
  DateTime? get shiftStart=>baghdadDateTime(shift?['start_at']);
  DateTime? get shiftEnd=>baghdadDateTime(shift?['end_at']);
  @override void initState(){super.initState();loadShift();shiftTimer=Timer.periodic(const Duration(seconds:15),(_)=>loadShift());clock=Timer.periodic(const Duration(seconds:1),(_){if(!mounted)return;setState(()=>now=baghdadNow());if(tracking&&shiftEnd!=null&&!now.isBefore(shiftEnd!)){stopGps('انتهى وقت الشفت تلقائياً');loadShift();}});}
- Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted)setState(()=>status='الشفت جارٍ، اضغط لبدء GPS');}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
+ Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
  Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;if(mounted)setState(()=>{tracking=false,status=message});}
  Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع');if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS');setState(()=>{tracking=true,status='التتبع يعمل الآن'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إنهاء الشفت؟'),content:const Text('سيتم إيقاف GPS وإنهاء دوامك. لن تتمكن من بدء شفت جديد بنفسك.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('رجوع')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}

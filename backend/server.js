@@ -182,6 +182,17 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
   const q=await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy) VALUES($1,$2,$3,$4) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null]);
   const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
+  const zones=await pool.query("SELECT * FROM geo_zones WHERE active=TRUE");
+  if(zones.rowCount){
+   const inside=zones.rows.filter(z=>distanceKm({latitude,longitude},{latitude:Number(z.latitude),longitude:Number(z.longitude)})*1000<=Number(z.radius_m));
+   if(!inside.length){
+    const last=await pool.query("SELECT id FROM geofence_events WHERE driver_id=$1 AND event_type='outside' AND created_at>NOW()-interval '10 minutes' LIMIT 1",[req.user.id]);
+    if(!last.rowCount){
+     await pool.query("INSERT INTO geofence_events(driver_id,zone_id,event_type,latitude,longitude) VALUES($1,NULL,'outside',$2,$3)",[req.user.id,latitude,longitude]);
+     io.to("managers").emit("geofence:alert",{driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,recordedAt:point.recordedAt});
+    }
+   }
+  }
   io.to("managers").emit("driver:location",point);
   res.status(201).json({location:point});
 }));
@@ -277,7 +288,7 @@ io.on("connection",socket=>{
 app.get("/analytics/performance",auth,managerOnly,asyncRoute(async(_req,res)=>{
  const q=await pool.query(`SELECT u.id,u.full_name,u.active,
    COUNT(l.id)::int AS gps_points,
-   COALESCE(SUM(CASE WHEN l.prev_lat IS NULL THEN 0 ELSE 0 END),0) AS unused,
+   0 AS unused,
    COALESCE((SELECT SUM(distance_segment) FROM (
      SELECT 6371*2*ASIN(SQRT(LEAST(1,
        POWER(SIN(RADIANS((b.latitude-a.latitude)/2)),2)+COS(RADIANS(a.latitude))*COS(RADIANS(b.latitude))*POWER(SIN(RADIANS((b.longitude-a.longitude)/2)),2)

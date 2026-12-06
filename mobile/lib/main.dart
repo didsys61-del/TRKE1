@@ -60,7 +60,55 @@ class _ManagerState extends State<ManagerPage>{
  Widget empty(String t,String s)=>Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[const Icon(Icons.location_searching,color:blue,size:36),Text(t,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))]));
  Widget locationTile(dynamic l){final t=DateTime.tryParse((l['recorded_at']??'').toString())?.toLocal();return Card(color:Colors.white,elevation:0,child:ListTile(leading:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue)),title:Text((l['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right),trailing:const Icon(Icons.circle,color:Colors.green,size:10)));}
  Widget mapView(){final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();return Column(children:[const Padding(padding:EdgeInsets.all(12),child:Text('مواقع السائقين المباشرة',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy))),Expanded(child:FlutterMap(options:MapOptions(initialCenter:pts.isEmpty?const LatLng(33.3152,44.3661):pts.first,initialZoom:pts.isEmpty?11:12),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),MarkerLayer(markers:valid.map((l)=>Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:140,height:60,child:Column(children:[Container(padding:const EdgeInsets.all(5),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text((l['full_name']??'سائق').toString(),style:const TextStyle(color:Colors.white,fontSize:11))),const Icon(Icons.location_on,color:orange,size:30)]))).toList()),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])])),Padding(padding:const EdgeInsets.all(10),child:Text('عدد المواقع المعروضة: '+valid.length.toString()+' • تحديث تلقائي كل 12 ثانية',style:const TextStyle(color:navy)))]);}
- Widget driverList()=>RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(14),children:[Text('إدارة السائقين ('+drivers.length.toString()+')',textAlign:TextAlign.right,style:const TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:10),if(drivers.isEmpty)empty('لا يوجد سائقون','أضف حساب سائق جديد.'),...drivers.map((d){final seen=locations.any((l)=>l['driver_id'].toString()==d['id'].toString());return Card(color:Colors.white,elevation:0,child:Column(children:[ListTile(leading:PopupMenuButton(onSelected:(_)=>toggle(d),itemBuilder:(_)=>[PopupMenuItem(child:Text(d['active']==true?'تعطيل الحساب':'تفعيل الحساب'))]),title:Text(d['full_name'].toString(),textAlign:TextAlign.right,style:const TextStyle(fontWeight:FontWeight.bold)),subtitle:Text('@'+d['username'].toString(),textAlign:TextAlign.right),trailing:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue))),const Divider(height:1),Padding(padding:const EdgeInsets.all(12),child:Row(children:[Text((distances[d['id'].toString()]??0).toStringAsFixed(2)+' كم اليوم',style:const TextStyle(color:blue,fontWeight:FontWeight.bold)),const Spacer(),Text(d['active']==true?(seen?'أرسل موقعاً':'نشط'):'معطّل',style:TextStyle(color:d['active']==true?Colors.green:Colors.red))]))]));})]));}
+  Widget driverList() {
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Text('إدارة السائقين (${drivers.length})', textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: navy)),
+          const SizedBox(height: 10),
+          if (drivers.isEmpty) empty('لا يوجد سائقون', 'أضف حساب سائق جديد.'),
+          ...drivers.map((d) {
+            final seen = locations.any((l) => l['driver_id'].toString() == d['id'].toString());
+            return Card(
+              color: Colors.white,
+              elevation: 0,
+              child: Column(children: [
+                ListTile(
+                  leading: PopupMenuButton(
+                    onSelected: (_) => toggle(d),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(child: Text(d['active'] == true ? 'تعطيل الحساب' : 'تفعيل الحساب')),
+                    ],
+                  ),
+                  title: Text(d['full_name'].toString(), textAlign: TextAlign.right,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('@' + d['username'].toString(), textAlign: TextAlign.right),
+                  trailing: const CircleAvatar(
+                    backgroundColor: Color(0xffe8f0ff),
+                    child: Icon(Icons.delivery_dining, color: blue),
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(children: [
+                    Text((distances[d['id'].toString()] ?? 0).toStringAsFixed(2) + ' كم اليوم',
+                      style: const TextStyle(color: blue, fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    Text(d['active'] == true ? (seen ? 'أرسل موقعاً' : 'نشط') : 'معطّل',
+                      style: TextStyle(color: d['active'] == true ? Colors.green : Colors.red)),
+                  ]),
+                ),
+              ]),
+            );
+          }),
+        ],
+      ),
+    );
+  }
  Widget reports(){final total=distances.values.fold<double>(0,(a,b)=>a+b);final sorted=[...drivers]..sort((a,b)=>(distances[b['id'].toString()]??0).compareTo(distances[a['id'].toString()]??0));return ListView(padding:const EdgeInsets.all(16),children:[const Text('تقارير الأداء اليومية',textAlign:TextAlign.right,style:TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:14),Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Text('إجمالي المسافة المقطوعة',style:TextStyle(color:Colors.white70)),Text(total.toStringAsFixed(2)+' كم',style:const TextStyle(color:Colors.white,fontSize:32,fontWeight:FontWeight.w900)),Text('عدد السائقين: '+drivers.length.toString(),style:const TextStyle(color:Colors.white70))])),const SizedBox(height:18),const Text('ترتيب السائقين حسب المسافة',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),...sorted.map((d)=>Card(color:Colors.white,elevation:0,child:ListTile(leading:Text((distances[d['id'].toString()]??0).toStringAsFixed(2)+' كم',style:const TextStyle(color:blue,fontWeight:FontWeight.bold)),title:Text(d['full_name'].toString(),textAlign:TextAlign.right),subtitle:Text('@'+d['username'].toString(),textAlign:TextAlign.right),trailing:const Icon(Icons.person_outline))))]);}
 }
 class DriverPage extends StatefulWidget{const DriverPage({super.key});@override State<DriverPage> createState()=>_DriverState();}

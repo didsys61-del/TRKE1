@@ -1,108 +1,79 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
-const apiBase = String.fromEnvironment('API_URL', defaultValue: 'https://YOUR-RAILWAY-DOMAIN');
-void main() => runApp(const TRKE1App());
-
-class TRKE1App extends StatelessWidget {
-  const TRKE1App({super.key});
-  @override Widget build(BuildContext context) => MaterialApp(
-    title: 'TRKE1', debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b87)), useMaterial3: true),
-    home: const LoginPage(),
-  );
+const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
+const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
+void main()=>runApp(const TRKE1App());
+class TRKE1App extends StatelessWidget{
+ const TRKE1App({super.key});
+ @override Widget build(BuildContext c)=>MaterialApp(title:'TRKE1',debugShowCheckedModeBanner:false,theme:ThemeData(useMaterial3:true,scaffoldBackgroundColor:pale,colorScheme:ColorScheme.fromSeed(seedColor:blue),appBarTheme:const AppBarTheme(backgroundColor:navy,foregroundColor:Colors.white)),home:const LoginPage());
 }
-
-class Api {
-  static String? token;
-  static Map<String,dynamic>? user;
-  static Map<String,String> get headers => {'Content-Type':'application/json', if(token!=null)'Authorization':'Bearer $token'};
-  static Future<Map<String,dynamic>> post(String path, Map<String,dynamic> data) async {
-    final r=await http.post(Uri.parse('$apiBase$path'),headers:headers,body:jsonEncode(data));
-    final body=jsonDecode(r.body) as Map<String,dynamic>;
-    if(r.statusCode>=400) throw Exception(body['error'] ?? 'تعذر تنفيذ الطلب');
-    return body;
-  }
-  static Future<Map<String,dynamic>> get(String path) async {
-    final r=await http.get(Uri.parse('$apiBase$path'),headers:headers);
-    final body=jsonDecode(r.body) as Map<String,dynamic>;
-    if(r.statusCode>=400) throw Exception(body['error'] ?? 'تعذر جلب البيانات');
-    return body;
-  }
+class Api{
+ static String? token;static Map<String,dynamic>? user;
+ static Map<String,String> get headers=>{'Content-Type':'application/json',if(token!=null)'Authorization':'Bearer '+token!};
+ static Future<Map<String,dynamic>> call(String method,String path,[Map<String,dynamic>? data])async{
+  final uri=Uri.parse(apiBase+path);late http.Response r;
+  if(method=='POST')r=await http.post(uri,headers:headers,body:jsonEncode(data)).timeout(const Duration(seconds:20));
+  else if(method=='PATCH')r=await http.patch(uri,headers:headers,body:jsonEncode(data)).timeout(const Duration(seconds:20));
+  else r=await http.get(uri,headers:headers).timeout(const Duration(seconds:20));
+  final b=jsonDecode(r.body) as Map<String,dynamic>;if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب');return b;
+ }
 }
-
-class LoginPage extends StatefulWidget { const LoginPage({super.key}); @override State<LoginPage> createState()=>_LoginPageState(); }
-class _LoginPageState extends State<LoginPage> {
-  final username=TextEditingController(), password=TextEditingController(); bool busy=false; String? error;
-  Future<void> login() async {
-    setState(()=>{busy=true,error=null});
-    try {
-      final data=await Api.post('/auth/login',{'username':username.text.trim(),'password':password.text});
-      Api.token=data['token']; Api.user=Map<String,dynamic>.from(data['user']);
-      if(!mounted)return;
-      Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));
-    } catch(e) { setState(()=>error=e.toString().replaceFirst('Exception: ','')); }
-    finally { if(mounted)setState(()=>busy=false); }
-  }
-  @override Widget build(BuildContext context)=>Scaffold(body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
-    const Icon(Icons.local_shipping,size:64,color:Color(0xff176b87)),const SizedBox(height:12),
-    const Text('TRKE1',style:TextStyle(fontSize:30,fontWeight:FontWeight.bold)),const Text('إدارة وتتبع التوصيل'),
-    const SizedBox(height:28),TextField(controller:username,decoration:const InputDecoration(labelText:'اسم المستخدم',border:OutlineInputBorder())),
-    const SizedBox(height:12),TextField(controller:password,obscureText:true,decoration:const InputDecoration(labelText:'كلمة المرور',border:OutlineInputBorder())),
-    if(error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(error!,style:const TextStyle(color:Colors.red))),
-    const SizedBox(height:12),SizedBox(width:double.infinity,child:FilledButton(onPressed:busy?null:login,child:Text(busy?'جارٍ الدخول...':'تسجيل الدخول')))
-  ])))));
+void logout(BuildContext c){Api.token=null;Api.user=null;Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
+class LoginPage extends StatefulWidget{const LoginPage({super.key});@override State<LoginPage> createState()=>_LoginState();}
+class _LoginState extends State<LoginPage>{
+ final u=TextEditingController(),p=TextEditingController();bool busy=false,hide=true;String? error;
+ Future<void> login()async{setState(()=>{busy=true,error=null});try{final d=await Api.call('POST','/auth/login',{'username':u.text.trim(),'password':p.text});Api.token=d['token'];Api.user=Map<String,dynamic>.from(d['user']);if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
+ @override void dispose(){u.dispose();p.dispose();super.dispose();}
+ @override Widget build(BuildContext c)=>Scaffold(body:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[navy,Color(0xff164a87)])),child:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(22),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:430),child:Column(children:[
+ const SizedBox(height:35),Container(width:88,height:88,decoration:BoxDecoration(color:orange,borderRadius:BorderRadius.circular(26)),child:const Icon(Icons.delivery_dining,size:58,color:navy)),const SizedBox(height:14),const Text('TRKE1',style:TextStyle(color:Colors.white,fontSize:38,fontWeight:FontWeight.w900,letterSpacing:2)),const Text('منصة تتبع سائقي التوصيل الذكية',style:TextStyle(color:Colors.white70)),const SizedBox(height:32),
+ Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(24)),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+ const Text('مرحباً بعودتك',textAlign:TextAlign.right,style:TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:6),const Text('سجّل الدخول لمتابعة عمليات التوصيل',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:20),
+ TextField(controller:u,textAlign:TextAlign.right,decoration:InputDecoration(labelText:'اسم المستخدم',prefixIcon:const Icon(Icons.person_outline),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
+ const SizedBox(height:13),TextField(controller:p,obscureText:hide,textAlign:TextAlign.right,onSubmitted:(_)=>login(),decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>hide=!hide),icon:Icon(hide?Icons.visibility:Icons.visibility_off)),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
+ if(error!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),const SizedBox(height:18),SizedBox(height:52,child:FilledButton(style:FilledButton.styleFrom(backgroundColor:orange,foregroundColor:navy),onPressed:busy?null:login,child:busy?const CircularProgressIndicator():const Text('تسجيل الدخول',style:TextStyle(fontWeight:FontWeight.bold,fontSize:16))))
+ ])),const SizedBox(height:24),const Text('تتبّع • أدر • طوّر عملك',style:TextStyle(color:Colors.white70))
+ ])))))));
 }
-
-class ManagerPage extends StatefulWidget { const ManagerPage({super.key}); @override State<ManagerPage> createState()=>_ManagerPageState(); }
-class _ManagerPageState extends State<ManagerPage> {
-  List<dynamic> drivers=[]; List<dynamic> locations=[]; String? error; Timer? timer;
-  @override void initState(){super.initState();load();timer=Timer.periodic(const Duration(seconds:10),(_)=>load());}
-  @override void dispose(){timer?.cancel();super.dispose();}
-  Future<void> load() async { try { final d=await Api.get('/drivers'); final l=await Api.get('/locations/latest'); if(mounted)setState(()=>{drivers=d['drivers'],locations=l['locations'],error=null}); } catch(e){if(mounted)setState(()=>error=e.toString());} }
-  Future<void> addDriver() async {
-    final name=TextEditingController(), user=TextEditingController(), pass=TextEditingController();
-    final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextField(controller:name,decoration:const InputDecoration(labelText:'الاسم الكامل')),
-      TextField(controller:user,decoration:const InputDecoration(labelText:'اسم المستخدم')),
-      TextField(controller:pass,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)')),
-    ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('إنشاء'))]));
-    if(ok==true){try{await Api.post('/drivers',{'fullName':name.text,'username':user.text,'password':pass.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
-  }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('لوحة المدير')),floatingActionButton:FloatingActionButton.extended(onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')),body:RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
-    Text('السائقون: ${drivers.length}',style:Theme.of(context).textTheme.titleLarge),
-    if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
-    ...drivers.map((d){final loc=locations.cast<dynamic>().where((x)=>x['driver_id'].toString()==d['id'].toString()).isEmpty ? null : locations.cast<dynamic>().firstWhere((x)=>x['driver_id'].toString()==d['id'].toString());return Card(child:ListTile(title:Text(d['full_name']),subtitle:Text(loc==null?'لم يرسل موقعاً بعد':'${loc['latitude']}, ${loc['longitude']}\nآخر تحديث: ${loc['recorded_at']}'),isThreeLine:true,trailing:Icon(d['active']==true?Icons.circle:Icons.pause_circle,color:d['active']==true?Colors.green:Colors.grey)));})
-  ])));
+class ManagerPage extends StatefulWidget{const ManagerPage({super.key});@override State<ManagerPage> createState()=>_ManagerState();}
+class _ManagerState extends State<ManagerPage>{
+ List<dynamic> drivers=[],locations=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;
+ @override void initState(){super.initState();load();timer=Timer.periodic(const Duration(seconds:12),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.connect();}
+ @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
+ Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,distances=dist,error=null});}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
+ Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
+ Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
+ @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
+ Widget home(){final active=drivers.where((d)=>d['active']==true).length;final online=locations.length;final total=distances.values.fold<double>(0,(a,b)=>a+b);return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
+ Text('مرحباً، '+(Api.user?['fullName']??'المدير').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const Text('إليك ملخص حركة أسطولك اليوم',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:16),
+ Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:const Row(children:[Icon(Icons.route,color:orange,size:45),Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('لوحة تحكم TRKE1',style:TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.bold)),Text('إدارة التوصيل بذكاء وسهولة',style:TextStyle(color:Colors.white70))])])),
+ const SizedBox(height:14),GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:10,crossAxisSpacing:10,childAspectRatio:1.55,children:[stat('إجمالي السائقين',drivers.length.toString(),Icons.groups,blue),stat('حسابات نشطة',active.toString(),Icons.verified_user,Colors.green),stat('مواقع مستلمة',online.toString(),Icons.my_location,orange),stat('مسافة اليوم',total.toStringAsFixed(1)+' كم',Icons.route,Colors.deepPurple)]),
+ const SizedBox(height:18),Row(children:[TextButton(onPressed:()=>setState(()=>tab=1),child:const Text('عرض الخريطة')),const Spacer(),const Text('آخر مواقع السائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))]),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),if(locations.isEmpty)empty('لا توجد مواقع مستلمة بعد','ستظهر المواقع عند بدء السائقين للتتبع.'),...locations.take(5).map(locationTile)
+ ]));}
+ Widget stat(String t,String v,IconData i,Color color)=>Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(17)),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Icon(i,color:color,size:25),Text(v,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w900,color:navy)),Text(t,style:const TextStyle(color:Colors.black54,fontSize:12))]));
+ Widget empty(String t,String s)=>Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[const Icon(Icons.location_searching,color:blue,size:36),Text(t,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))]));
+ Widget locationTile(dynamic l){final t=DateTime.tryParse((l['recorded_at']??'').toString())?.toLocal();return Card(color:Colors.white,elevation:0,child:ListTile(leading:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue)),title:Text((l['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right),trailing:const Icon(Icons.circle,color:Colors.green,size:10)));}
+ Widget mapView(){final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();return Column(children:[const Padding(padding:EdgeInsets.all(12),child:Text('مواقع السائقين المباشرة',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy))),Expanded(child:FlutterMap(options:MapOptions(initialCenter:pts.isEmpty?const LatLng(33.3152,44.3661):pts.first,initialZoom:pts.isEmpty?11:12),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),MarkerLayer(markers:valid.map((l)=>Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:140,height:60,child:Column(children:[Container(padding:const EdgeInsets.all(5),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text((l['full_name']??'سائق').toString(),style:const TextStyle(color:Colors.white,fontSize:11))),const Icon(Icons.location_on,color:orange,size:30)]))).toList()),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])])),Padding(padding:const EdgeInsets.all(10),child:Text('عدد المواقع المعروضة: '+valid.length.toString()+' • تحديث تلقائي كل 12 ثانية',style:const TextStyle(color:navy)))]);}
+ Widget driverList()=>RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(14),children:[Text('إدارة السائقين ('+drivers.length.toString()+')',textAlign:TextAlign.right,style:const TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:10),if(drivers.isEmpty)empty('لا يوجد سائقون','أضف حساب سائق جديد.'),...drivers.map((d){final seen=locations.any((l)=>l['driver_id'].toString()==d['id'].toString());return Card(color:Colors.white,elevation:0,child:Column(children:[ListTile(leading:PopupMenuButton(onSelected:(_)=>toggle(d),itemBuilder:(_)=>[PopupMenuItem(child:Text(d['active']==true?'تعطيل الحساب':'تفعيل الحساب'))]),title:Text(d['full_name'].toString(),textAlign:TextAlign.right,style:const TextStyle(fontWeight:FontWeight.bold)),subtitle:Text('@'+d['username'].toString(),textAlign:TextAlign.right),trailing:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue))),const Divider(height:1),Padding(padding:const EdgeInsets.all(12),child:Row(children:[Text((distances[d['id'].toString()]??0).toStringAsFixed(2)+' كم اليوم',style:const TextStyle(color:blue,fontWeight:FontWeight.bold)),const Spacer(),Text(d['active']==true?(seen?'أرسل موقعاً':'نشط'):'معطّل',style:TextStyle(color:d['active']==true?Colors.green:Colors.red))]))]));})]));}
+ Widget reports(){final total=distances.values.fold<double>(0,(a,b)=>a+b);final sorted=[...drivers]..sort((a,b)=>(distances[b['id'].toString()]??0).compareTo(distances[a['id'].toString()]??0));return ListView(padding:const EdgeInsets.all(16),children:[const Text('تقارير الأداء اليومية',textAlign:TextAlign.right,style:TextStyle(fontSize:21,fontWeight:FontWeight.bold,color:navy)),const SizedBox(height:14),Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Text('إجمالي المسافة المقطوعة',style:TextStyle(color:Colors.white70)),Text(total.toStringAsFixed(2)+' كم',style:const TextStyle(color:Colors.white,fontSize:32,fontWeight:FontWeight.w900)),Text('عدد السائقين: '+drivers.length.toString(),style:const TextStyle(color:Colors.white70))])),const SizedBox(height:18),const Text('ترتيب السائقين حسب المسافة',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),...sorted.map((d)=>Card(color:Colors.white,elevation:0,child:ListTile(leading:Text((distances[d['id'].toString()]??0).toStringAsFixed(2)+' كم',style:const TextStyle(color:blue,fontWeight:FontWeight.bold)),title:Text(d['full_name'].toString(),textAlign:TextAlign.right),subtitle:Text('@'+d['username'].toString(),textAlign:TextAlign.right),trailing:const Icon(Icons.person_outline))))]);}
 }
-
-class DriverPage extends StatefulWidget { const DriverPage({super.key}); @override State<DriverPage> createState()=>_DriverPageState(); }
-class _DriverPageState extends State<DriverPage> {
-  StreamSubscription<Position>? subscription; bool tracking=false; String status='التتبع متوقف'; double sentKm=0; Position? previous;
-  Future<void> toggle() async {
-    if(tracking){await subscription?.cancel();setState(()=>{tracking=false,status='تم إيقاف التتبع'});return;}
-    var permission=await Geolocator.checkPermission();
-    if(permission==LocationPermission.denied)permission=await Geolocator.requestPermission();
-    if(permission==LocationPermission.denied||permission==LocationPermission.deniedForever){setState(()=>status='يرجى السماح بالوصول للموقع');return;}
-    if(!await Geolocator.isLocationServiceEnabled()){setState(()=>status='فعّل خدمة GPS');return;}
-    setState(()=>{tracking=true,status='التتبع يعمل'});
-    subscription=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:20)).listen((p) async {
-      try {
-        await Api.post('/locations',{'latitude':p.latitude,'longitude':p.longitude,'accuracy':p.accuracy});
-        if(previous!=null)sentKm+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,p.latitude,p.longitude)/1000;
-        previous=p;if(mounted)setState(()=>status='آخر إرسال: ${TimeOfDay.now().format(context)}');
-      } catch(e){if(mounted)setState(()=>status=e.toString());}
-    });
-  }
-  @override void dispose(){subscription?.cancel();super.dispose();}
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('لوحة السائق')),body:Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
-    const Icon(Icons.my_location,size:72,color:Color(0xff176b87)),Text(status,textAlign:TextAlign.center),
-    const SizedBox(height:12),Text('المسافة منذ تشغيل التطبيق: ${sentKm.toStringAsFixed(2)} كم',style:Theme.of(context).textTheme.titleMedium),
-    const SizedBox(height:24),FilledButton.icon(onPressed:toggle,icon:Icon(tracking?Icons.stop:Icons.play_arrow),label:Text(tracking?'إيقاف التتبع':'بدء التتبع'))
-  ]))));
+class DriverPage extends StatefulWidget{const DriverPage({super.key});@override State<DriverPage> createState()=>_DriverState();}
+class _DriverState extends State<DriverPage>{
+ StreamSubscription<Position>? sub;bool tracking=false,busy=false;String status='التتبع متوقف';double km=0;Position? previous,current;
+ Future<void> toggle()async{if(tracking){await sub?.cancel();setState(()=>{tracking=false,status='تم إيقاف التتبع'});return;}setState(()=>busy=true);try{var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع');if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS');setState(()=>{tracking=true,status='التتبع يعمل الآن'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:20)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status=e.toString());}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
+ @override void dispose(){sub?.cancel();super.dispose();}
+ @override Widget build(BuildContext c)=>Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[IconButton(onPressed:()=>logout(context),icon:const Icon(Icons.logout))]),body:ListView(padding:const EdgeInsets.all(18),children:[
+ Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Icon(Icons.delivery_dining,color:orange,size:55),Text('أهلاً '+(Api.user?['fullName']??'سائقنا').toString(),style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)),const Text('جاهز لبدء يوم توصيل جديد؟',style:TextStyle(color:Colors.white70))])),
+ const SizedBox(height:16),Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(20)),child:Column(children:[Icon(tracking?Icons.gps_fixed:Icons.gps_off,color:tracking?Colors.green:orange,size:60),Text(tracking?'أنت ترسل موقعك الآن':'التتبع غير نشط',style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy)),Text(status,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54)),const SizedBox(height:18),SizedBox(width:double.infinity,height:52,child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:tracking?Colors.red:orange,foregroundColor:tracking?Colors.white:navy),onPressed:busy?null:toggle,icon:Icon(tracking?Icons.stop:Icons.play_arrow),label:Text(busy?'يرجى الانتظار':tracking?'إيقاف التتبع':'بدء التتبع')))])),
+ const SizedBox(height:12),Row(children:[Expanded(child:metric('المسافة منذ التشغيل',km.toStringAsFixed(2)+' كم',Icons.route)),const SizedBox(width:10),Expanded(child:metric('دقة GPS',current==null?'--':current!.accuracy.toStringAsFixed(0)+' م',Icons.my_location))]),
+ if(current!=null)Card(color:Colors.white,elevation:0,child:ListTile(leading:const Icon(Icons.location_on,color:orange),title:const Text('آخر إحداثيات'),subtitle:Text(current!.latitude.toStringAsFixed(5)+', '+current!.longitude.toStringAsFixed(5),textAlign:TextAlign.right))),
+ const Padding(padding:EdgeInsets.only(top:16),child:Text('اترك التطبيق مفتوحاً أثناء العمل لضمان استمرار إرسال الموقع. التتبع بعد إغلاق التطبيق أو في الخلفية غير مفعّل في هذا الإصدار.',textAlign:TextAlign.center,style:TextStyle(color:Colors.black54,fontSize:12)))
+ ]));
+ Widget metric(String t,String v,IconData i)=>Container(padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[Icon(i,color:blue,size:26),Text(v,style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy)),Text(t,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54,fontSize:12))]));
 }

@@ -103,8 +103,9 @@ class _ManagerState extends State<ManagerPage>{
    final oldStart=existing==null?null:baghdadDateTime(existing['start_at']);
    final oldEnd=existing==null?null:baghdadDateTime(existing['end_at']);
    final minDate=DateTime(today.year,today.month,today.day);
-   final initialStart=oldStart!=null&&oldStart.isAfter(minDate)?oldStart:minDate;
-   final startDate=await showDatePicker(context:context,initialDate:initialStart,firstDate:minDate,lastDate:today.add(const Duration(days:365)),helpText:'تاريخ بداية الدوام');
+   final firstAllowed=oldStart!=null&&oldStart.isBefore(minDate)?DateTime(oldStart.year,oldStart.month,oldStart.day):minDate;
+   final initialStart=oldStart??minDate;
+   final startDate=await showDatePicker(context:context,initialDate:initialStart,firstDate:firstAllowed,lastDate:today.add(const Duration(days:365)),helpText:'تاريخ بداية الدوام');
    if(startDate==null||!mounted)return;
    final st=await showTimePicker(context:context,initialTime:oldStart==null?const TimeOfDay(hour:13,minute:0):TimeOfDay(hour:oldStart.hour,minute:oldStart.minute),helpText:'وقت بداية الدوام');
    if(st==null||!mounted)return;

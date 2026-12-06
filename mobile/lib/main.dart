@@ -96,24 +96,25 @@ class _ManagerState extends State<ManagerPage>{
   }
 
   Future<void> scheduleShift(dynamic d) async {
-   TimeOfDay parseTime(dynamic value,TimeOfDay fallback){
-    if(value==null)return fallback;
-    final p=value.toString().substring(0,5).split(':');
-    return TimeOfDay(hour:int.tryParse(p[0])??fallback.hour,minute:int.tryParse(p[1])??fallback.minute);
-   }
-   String formatTime(TimeOfDay t)=>t.hour.toString().padLeft(2,'0')+':'+t.minute.toString().padLeft(2,'0');
-   final start=await showTimePicker(context:context,initialTime:parseTime(d['work_start_time'],const TimeOfDay(hour:13,minute:0)),helpText:'وقت بداية الدوام — توقيت بغداد');
+   final start=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:13,minute:0),helpText:'وقت بداية الدوام — توقيت بغداد');
    if(start==null||!mounted)return;
-   final end=await showTimePicker(context:context,initialTime:parseTime(d['work_end_time'],const TimeOfDay(hour:1,minute:0)),helpText:'وقت نهاية الدوام — توقيت بغداد');
+   final end=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:1,minute:0),helpText:'وقت نهاية الدوام — توقيت بغداد');
    if(end==null||!mounted)return;
    if(start.hour==end.hour&&start.minute==end.minute){
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('يجب أن يختلف وقت نهاية الدوام عن وقت البداية.')));
     return;
    }
+   final now=baghdadNow();
+   var startLocal=DateTime(now.year,now.month,now.day,start.hour,start.minute);
+   var endLocal=DateTime(now.year,now.month,now.day,end.hour,end.minute);
+   if(endLocal.isBefore(startLocal)||endLocal.isAtSameMomentAs(startLocal))endLocal=endLocal.add(const Duration(days:1));
+   if(now.isAfter(endLocal)){startLocal=startLocal.add(const Duration(days:1));endLocal=endLocal.add(const Duration(days:1));}
+   final startUtc=startLocal.subtract(const Duration(hours:3)).toUtc();
+   final endUtc=endLocal.subtract(const Duration(hours:3)).toUtc();
    try{
-    await Api.call('PATCH','/drivers/'+d['id'].toString()+'/work-hours',{'startTime':formatTime(start),'endTime':formatTime(end)});
+    await Api.call('POST','/drivers/'+d['id'].toString()+'/shifts',{'startAt':startUtc.toIso8601String(),'endAt':endUtc.toIso8601String()});
     if(!mounted)return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم حفظ دوام '+(d['full_name']??d['fullName']??'السائق').toString()+' اليومي بتوقيت بغداد')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم تحديد شفت '+(d['full_name']??d['fullName']??'السائق').toString()+' بتوقيت بغداد')));
     await load();
    }catch(e){
     if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));
@@ -205,7 +206,7 @@ class _ManagerState extends State<ManagerPage>{
                     const Spacer(),
                     Text(d['active'] == true ? (seen ? 'أرسل موقعاً' : 'نشط') : 'معطّل',
                       style: TextStyle(color: d['active'] == true ? Colors.green : Colors.red)),
-                    Text((d['work_start_time']??'--:--').toString().substring(0,5)+' - '+(d['work_end_time']??'--:--').toString().substring(0,5),style:const TextStyle(color:navy,fontSize:10)),
+                    
                     IconButton(tooltip:'تحديد وقت الدوام',onPressed:()=>scheduleShift(d),icon:const Icon(Icons.schedule,color:orange)),
                     IconButton(tooltip:'محادثة مع السائق',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ChatPage(otherId:d['id'],otherName:d['full_name'].toString()))),icon:const Icon(Icons.chat_bubble_outline,color:blue))
                   ]),

@@ -77,7 +77,7 @@ class _ManagerPageState extends State<ManagerPage> {
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('لوحة المدير')),floatingActionButton:FloatingActionButton.extended(onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')),body:RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
     Text('السائقون: ${drivers.length}',style:Theme.of(context).textTheme.titleLarge),
     if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
-    ...drivers.map((d){final loc=locations.cast<dynamic>().where((x)=>x['driver_id'].toString()==d['id'].toString()).isEmpty ? null : locations.cast<dynamic>().firstWhere((x)=>x['driver_id'].toString()==d['id'].toString());return Card(child:ListTile(title:Text(d['full_name']),subtitle:Text(loc==null?'لم يرسل موقعاً بعد':'${loc['latitude']}, ${loc['longitude']}\nآخر تحديث: ${loc['recorded_at']}'),isThreeLine:true,trailing:Icon(d['active']==true?Icons.circle:Icons.pause_circle,color:d['active']==true?Colors.green:Colors.grey)));})
+    ...drivers.map((d){final loc=locations.where((x)=>x['driver_id'].toString()==d['id'].toString()).firstOrNull;return Card(child:ListTile(title:Text(d['full_name']),subtitle:Text(loc==null?'لم يرسل موقعاً بعد':'${loc['latitude']}, ${loc['longitude']}\nآخر تحديث: ${loc['recorded_at']}'),isThreeLine:true,trailing:Icon(d['active']==true?Icons.circle:Icons.pause_circle,color:d['active']==true?Colors.green:Colors.grey)));})
   ])));
 }
 

@@ -51,27 +51,37 @@ class _ManagerState extends State<ManagerPage>{
  Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
  Future<void> scheduleShift(dynamic d) async {
-  DateTime day=DateTime.now(), endDay=DateTime.now();
-  final startDate=await showDatePicker(context:context,initialDate:day,firstDate:DateTime.now().subtract(const Duration(days:1)),lastDate:DateTime.now().add(const Duration(days:365)));
-  if(startDate==null||!mounted)return;
-  day=startDate;
-  final st=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:13,minute:0));
-  if(st==null||!mounted)return;
-  final ed=await showDatePicker(context:context,initialDate:day,firstDate:day,lastDate:day.add(const Duration(days:366)),helpText:'تاريخ نهاية الشفت');
-  if(ed==null||!mounted)return;
-  endDay=ed;
-  final et=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:1,minute:0));
-  if(et==null||!mounted)return;
-  final start=DateTime(day.year,day.month,day.day,st.hour,st.minute);
-  final end=DateTime(endDay.year,endDay.month,endDay.day,et.hour,et.minute);
-  if(!end.isAfter(start)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('يجب أن يكون وقت النهاية بعد وقت البداية')));return;}
-  try {
-   await Api.call('POST','/drivers/'+d['id'].toString()+'/shifts',{'startAt':start.toUtc().toIso8601String(),'endAt':end.toUtc().toIso8601String()});
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم تحديد وقت الشفت بنجاح')));
-  } catch(e) {if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
- }
-
- @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
+   final today=DateTime.now();
+   final startDate=await showDatePicker(context:context,initialDate:today,firstDate:DateTime(today.year,today.month,today.day),lastDate:today.add(const Duration(days:365)),helpText:'تاريخ بداية الدوام');
+   if(startDate==null||!mounted)return;
+   final st=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:13,minute:0),helpText:'وقت بداية الدوام');
+   if(st==null||!mounted)return;
+   final start=DateTime(startDate.year,startDate.month,startDate.day,st.hour,st.minute);
+   final suggestedEnd=start.add(const Duration(hours:8));
+   final endDate=await showDatePicker(context:context,initialDate:DateTime(suggestedEnd.year,suggestedEnd.month,suggestedEnd.day),firstDate:DateTime(start.year,start.month,start.day),lastDate:start.add(const Duration(days:366)),helpText:'تاريخ نهاية الدوام');
+   if(endDate==null||!mounted)return;
+   final et=await showTimePicker(context:context,initialTime:TimeOfDay(hour:suggestedEnd.hour,minute:suggestedEnd.minute),helpText:'وقت نهاية الدوام');
+   if(et==null||!mounted)return;
+   final end=DateTime(endDate.year,endDate.month,endDate.day,et.hour,et.minute);
+   if(!end.isAfter(start)){
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('وقت النهاية يجب أن يكون بعد وقت البداية. اختر تاريخاً أو وقتاً لاحقاً.')));
+    return;
+   }
+   try {
+    await Api.call('POST','/drivers/'+d['id'].toString()+'/shifts',{'startAt':start.toUtc().toIso8601String(),'endAt':end.toUtc().toIso8601String()});
+    if(mounted){
+     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم تحديد دوام ${d['full_name']??d['fullName']??'السائق'} بنجاح')));
+     await load();
+    }
+   } catch(e) {
+    if(mounted){
+     final message=e.toString().replaceFirst('Exception: ','');
+     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message.contains('شفت مجدول أو جارٍ بالفعل')?'لدى هذا السائق دوام مجدول أو جارٍ بالفعل. لا يمكن إضافة دوام ثانٍ قبل انتهاء الحالي.':message)));
+    }
+   }
+  }
+  
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
  Widget home(){final active=drivers.where((d)=>d['active']==true).length;final online=locations.length;final total=distances.values.fold<double>(0,(a,b)=>a+b);return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
  Text('مرحباً، '+(Api.user?['fullName']??'المدير').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const Text('إليك ملخص حركة أسطولك اليوم',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:16),
  Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:const Row(children:[Icon(Icons.route,color:orange,size:45),Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('لوحة تحكم TRKE1',style:TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.bold)),Text('إدارة التوصيل بذكاء وسهولة',style:TextStyle(color:Colors.white70))])])),
@@ -306,7 +316,7 @@ class _DriverState extends State<DriverPage>{
  Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;if(mounted)setState(()=>{tracking=false,status=message});}
  Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع');if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS');setState(()=>{tracking=true,status='التتبع يعمل الآن'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إنهاء الشفت؟'),content:const Text('سيتم إيقاف GPS وإنهاء دوامك. لن تتمكن من بدء شفت جديد بنفسك.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('رجوع')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
- String durationText(Duration d){final h=d.inHours,m=d.inMinutes.remainder(60);return h>0?'$h ساعة و $m دقيقة':'$m دقيقة';}
+ String durationText(Duration d){final safe=d.isNegative?Duration.zero:d;final h=safe.inHours,m=safe.inMinutes.remainder(60),s=safe.inSeconds.remainder(60);if(h>0)return '$h ساعة و $m دقيقة و $s ثانية';if(m>0)return '$m دقيقة و $s ثانية';return '$s ثانية';}
  @override void dispose(){sub?.cancel();heartbeat?.cancel();shiftTimer?.cancel();clock?.cancel();super.dispose();}
  @override Widget build(BuildContext c){final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[if(activeShift)TextButton.icon(onPressed:ending?null:endShift,icon:const Icon(Icons.flag,color:orange),label:const Text('إنهاء الشفت',style:TextStyle(color:Colors.white))),IconButton(tooltip:'محادثة مع الإدارة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة'))),icon:const Icon(Icons.chat_bubble_outline)),IconButton(onPressed:()=>tracking?ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الشفت. أنهِ الشفت أولاً.'))):logout(context),icon:const Icon(Icons.logout))]),body:ListView(padding:const EdgeInsets.all(14),children:[
  Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Column(children:[const Icon(Icons.delivery_dining,color:orange,size:48),Text('أهلاً '+(Api.user?['fullName']??'سائقنا').toString(),style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)),Text(activeShift?'شفتك جارٍ الآن':scheduledShift?'شفتك مجدول':'لا يوجد شفت مجدول',style:const TextStyle(color:Colors.white70))])),

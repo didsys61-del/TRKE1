@@ -50,7 +50,49 @@ class _ManagerState extends State<ManagerPage>{
  Future<void> loadReports()async{if(reportLoading)return;setState(()=>{reportLoading=true,reportError=null});try{final rows=await Future.wait(drivers.map((d)async{final x=await Api.call('GET','/drivers/${d['id']}/daily-report?date=$reportDate');return Map<String,dynamic>.from(x);}));if(mounted)setState(()=>reportRows=rows);}catch(e){if(mounted)setState(()=>reportError=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>reportLoading=false);}}
  Future<void> addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
- Future<void> scheduleShift(dynamic d) async {
+ Future<void> driverWorkSettings() async {
+   await showModalBottomSheet<void>(
+    context:context,
+    isScrollControlled:true,
+    backgroundColor:pale,
+    builder:(sheetContext)=>SafeArea(
+     child:Padding(
+      padding:const EdgeInsets.all(16),
+      child:Column(
+       mainAxisSize:MainAxisSize.min,
+       children:[
+        const Row(children:[Icon(Icons.settings,color:orange),SizedBox(width:8),Text('إعدادات دوام السائقين',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:navy))]),
+        const SizedBox(height:8),
+        const Text('اختر السائق لتحديد تاريخ ووقت بداية الدوام ونهايته. سيظهر للسائق الوقت المنقضي والمتبقي تلقائياً.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),
+        const SizedBox(height:10),
+        Flexible(child:drivers.isEmpty
+         ?const Padding(padding:EdgeInsets.all(20),child:Text('لا يوجد سائقون'))
+         :ListView.separated(
+          shrinkWrap:true,
+          itemCount:drivers.length,
+          separatorBuilder:(_,__)=>const Divider(height:1),
+          itemBuilder:(ctx,i){
+           final d=drivers[i];
+           return ListTile(
+            leading:const CircleAvatar(backgroundColor:Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:blue)),
+            title:Text((d['full_name']??d['fullName']??'سائق').toString(),textAlign:TextAlign.right),
+            subtitle:Text('@'+(d['username']??'').toString(),textAlign:TextAlign.right),
+            trailing:const Icon(Icons.schedule,color:orange),
+            onTap:(){
+             Navigator.pop(sheetContext);
+             scheduleShift(d);
+            },
+           );
+          },
+         )),
+       ],
+      ),
+     ),
+    ),
+   );
+  }
+
+  Future<void> scheduleShift(dynamic d) async {
    final today=DateTime.now();
    final startDate=await showDatePicker(context:context,initialDate:today,firstDate:DateTime(today.year,today.month,today.day),lastDate:today.add(const Duration(days:365)),helpText:'تاريخ بداية الدوام');
    if(startDate==null||!mounted)return;
@@ -81,7 +123,7 @@ class _ManagerState extends State<ManagerPage>{
    }
   }
   
-  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'إعدادات دوام السائقين',onPressed:driverWorkSettings,icon:const Icon(Icons.settings)),IconButton(onPressed:load,icon:const Icon(Icons.refresh)),PopupMenuButton(onSelected:(_)=>logout(context),itemBuilder:(_)=>[const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير') ]));}
  Widget home(){final active=drivers.where((d)=>d['active']==true).length;final online=locations.length;final total=distances.values.fold<double>(0,(a,b)=>a+b);return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
  Text('مرحباً، '+(Api.user?['fullName']??'المدير').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold,color:navy)),const Text('إليك ملخص حركة أسطولك اليوم',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54)),const SizedBox(height:16),
  Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:const Row(children:[Icon(Icons.route,color:orange,size:45),Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('لوحة تحكم TRKE1',style:TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.bold)),Text('إدارة التوصيل بذكاء وسهولة',style:TextStyle(color:Colors.white70))])])),

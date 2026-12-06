@@ -184,13 +184,12 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
   const zones=await pool.query("SELECT * FROM geo_zones WHERE active=TRUE");
   if(zones.rowCount){
-   const inside=zones.rows.filter(z=>distanceKm({latitude,longitude},{latitude:Number(z.latitude),longitude:Number(z.longitude)})*1000<=Number(z.radius_m));
-   if(!inside.length){
-    const last=await pool.query("SELECT id FROM geofence_events WHERE driver_id=$1 AND event_type='outside' AND created_at>NOW()-interval '10 minutes' LIMIT 1",[req.user.id]);
-    if(!last.rowCount){
-     await pool.query("INSERT INTO geofence_events(driver_id,zone_id,event_type,latitude,longitude) VALUES($1,NULL,'outside',$2,$3)",[req.user.id,latitude,longitude]);
-     io.to("managers").emit("geofence:alert",{driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,recordedAt:point.recordedAt});
-    }
+   const insideNow=zones.rows.some(z=>distanceKm({latitude,longitude},{latitude:Number(z.latitude),longitude:Number(z.longitude)})*1000<=Number(z.radius_m));
+   const previous=await pool.query("SELECT latitude,longitude FROM locations WHERE driver_id=$1 AND id<>$2 ORDER BY recorded_at DESC LIMIT 1",[req.user.id,q.rows[0].id]);
+   const wasInside=previous.rowCount&&zones.rows.some(z=>distanceKm(previous.rows[0],{latitude:Number(z.latitude),longitude:Number(z.longitude)})*1000<=Number(z.radius_m));
+   if(wasInside&&!insideNow){
+    await pool.query("INSERT INTO geofence_events(driver_id,zone_id,event_type,latitude,longitude) VALUES($1,NULL,'outside',$2,$3)",[req.user.id,latitude,longitude]);
+    io.to("managers").emit("geofence:alert",{driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,recordedAt:point.recordedAt});
    }
   }
   io.to("managers").emit("driver:location",point);

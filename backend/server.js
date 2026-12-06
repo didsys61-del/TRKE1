@@ -286,30 +286,20 @@ io.on("connection",socket=>{
 
 // Smart driver performance: transparent operational indicators derived from existing GPS and shift records.
 app.get("/analytics/performance",auth,managerOnly,asyncRoute(async(_req,res)=>{
- const q=await pool.query(`SELECT u.id,u.full_name,u.active,
-   COUNT(l.id)::int AS gps_points,
-   0 AS unused,
-   COALESCE((SELECT SUM(distance_segment) FROM (
-     SELECT 6371*2*ASIN(SQRT(LEAST(1,
-       POWER(SIN(RADIANS((b.latitude-a.latitude)/2)),2)+COS(RADIANS(a.latitude))*COS(RADIANS(b.latitude))*POWER(SIN(RADIANS((b.longitude-a.longitude)/2)),2)
-     ))) AS distance_segment
-     FROM locations a JOIN locations b ON b.driver_id=a.driver_id AND b.recorded_at>a.recorded_at
-       AND b.recorded_at=(SELECT MIN(c.recorded_at) FROM locations c WHERE c.driver_id=a.driver_id AND c.recorded_at>a.recorded_at)
-     WHERE a.driver_id=u.id AND a.recorded_at>=date_trunc('day',NOW())
-       AND b.recorded_at<date_trunc('day',NOW())+interval '1 day'
-   ) segments),0) AS distance_km,
-   COALESCE((SELECT SUM(EXTRACT(EPOCH FROM (LEAST(COALESCE(ended_at,end_at),NOW())-GREATEST(start_at,date_trunc('day',NOW()))))/60)
-     FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.start_at<date_trunc('day',NOW())+interval '1 day'
-     AND COALESCE(ended_at,end_at)>date_trunc('day',NOW())),0) AS shift_minutes,
-   (SELECT COUNT(*)::int FROM delivery_jobs j WHERE j.assigned_driver_id=u.id AND j.status='assigned') AS open_jobs
-   FROM users u LEFT JOIN locations l ON l.driver_id=u.id AND l.recorded_at>=date_trunc('day',NOW())
-   WHERE u.role='driver' GROUP BY u.id ORDER BY u.id`);
- const drivers=q.rows.map(d=>{
-  const km=Number(d.distance_km||0),points=Number(d.gps_points||0),mins=Number(d.shift_minutes||0);
-  const distanceScore=Math.min(100,km/20*100),trackingScore=Math.min(100,points/60*100),attendanceScore=Math.min(100,mins/480*100);
+ const users=await pool.query("SELECT id,full_name,active FROM users WHERE role='driver' ORDER BY id");
+ const drivers=await Promise.all(users.rows.map(async u=>{
+  const [points,shifts,locations]=await Promise.all([
+   pool.query("SELECT COUNT(*)::int AS count FROM locations WHERE driver_id=$1 AND recorded_at>=date_trunc('day',NOW())",[u.id]),
+   pool.query("SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (LEAST(COALESCE(ended_at,end_at),NOW())-GREATEST(start_at,date_trunc('day',NOW()))))/60),0) AS minutes FROM driver_shifts WHERE driver_id=$1 AND start_at<date_trunc('day',NOW())+interval '1 day' AND COALESCE(ended_at,end_at)>date_trunc('day',NOW())",[u.id]),
+   pool.query("SELECT latitude,longitude FROM locations WHERE driver_id=$1 AND recorded_at>=date_trunc('day',NOW()) ORDER BY recorded_at ASC",[u.id])
+  ]);
+  let km=0;for(let i=1;i<locations.rows.length;i++)km+=distanceKm(locations.rows[i-1],locations.rows[i]);
+  const gpsPoints=Number(points.rows[0].count||0),minutes=Number(shifts.rows[0].minutes||0);
+  const distanceScore=Math.min(100,km/20*100),trackingScore=Math.min(100,gpsPoints/60*100),attendanceScore=Math.min(100,minutes/480*100);
   const score=Math.round(distanceScore*.35+trackingScore*.30+attendanceScore*.35);
-  return {...d,distance_km:Number(km.toFixed(2)),score,grade:score>=85?"ممتاز":score>=70?"جيد جداً":score>=50?"جيد":"يحتاج متابعة"};
- });
+  const jobs=await pool.query("SELECT COUNT(*)::int AS count FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned'",[u.id]);
+  return {...u,gps_points:gpsPoints,shift_minutes:Math.round(minutes),distance_km:Number(km.toFixed(2)),open_jobs:Number(jobs.rows[0].count||0),score,grade:score>=85?"ممتاز":score>=70?"جيد جداً":score>=50?"جيد":"يحتاج متابعة"};
+ }));
  res.json({drivers,method:"تقييم تشغيلي يومي: المسافة 35%، انتظام GPS 30%، مدة الدوام 35%. لا يُعد حكماً على جودة القيادة."});
 }));
 app.get("/zones",auth,managerOnly,asyncRoute(async(_req,res)=>{

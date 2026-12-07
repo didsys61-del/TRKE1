@@ -452,7 +452,8 @@ app.post("/dispatch/jobs",auth,managerOnly,asyncRoute(async(req,res)=>{
   AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())
   AND EXISTS(SELECT 1 FROM locations l WHERE l.driver_id=u.id AND l.recorded_at>NOW()-interval '3 minutes')`,[driverId]);
  if(!driver.rowCount)return res.status(409).json({error:"السائق لم يعد مؤهلاً: تحقق من نشاطه ودوامه وآخر موقع"});
- const due=dueAt?new Date(dueAt):null;if(dueAt&&(!Number.isFinite(due.getTime())))return res.status(400).json({error:"موعد التسليم غير صالح"});\n  const q=await pool.query("INSERT INTO delivery_jobs(title,latitude,longitude,assigned_driver_id,due_at) VALUES($1,$2,$3,$4,$5) RETURNING *",[String(title).trim(),latitude,longitude,driverId,due?due.toISOString():null]);
+ const due=dueAt?new Date(dueAt):null;if(dueAt&&(!Number.isFinite(due.getTime())))return res.status(400).json({error:"موعد التسليم غير صالح"});
+  const q=await pool.query("INSERT INTO delivery_jobs(title,latitude,longitude,assigned_driver_id,due_at) VALUES($1,$2,$3,$4,$5) RETURNING *",[String(title).trim(),latitude,longitude,driverId,due?due.toISOString():null]);
  res.status(201).json({job:q.rows[0]});
 }));
 

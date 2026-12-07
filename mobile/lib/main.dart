@@ -691,6 +691,42 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
  }
  Future<void> toggleAlertSound()async{final p=await SharedPreferences.getInstance();alertSoundEnabled=!alertSoundEnabled;await p.setBool('driver_alert_sound',alertSoundEnabled);if(mounted){setState((){});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alertSoundEnabled?'تم تشغيل صوت التنبيهات':'تم كتم صوت التنبيهات')));}}
  Future<void> openSoundSettings()async{final prefs=await SharedPreferences.getInstance();String tone=prefs.getString('driver_alert_tone')??'alert';bool enabled=prefs.getBool('driver_alert_sound')??true;if(!mounted)return;await showModalBottomSheet<void>(context:context,builder:(sheet)=>StatefulBuilder(builder:(ctx,setSheet)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('إعدادات صوت التنبيهات',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),SwitchListTile(value:enabled,title:const Text('تشغيل صوت تنبيهات المدير'),onChanged:(v)async{enabled=v;await prefs.setBool('driver_alert_sound',v);setSheet((){});if(mounted)setState(()=>alertSoundEnabled=v);}),RadioListTile<String>(value:'alert',groupValue:tone,title:const Text('نغمة تنبيه واضحة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),RadioListTile<String>(value:'click',groupValue:tone,title:const Text('نغمة هادئة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),const SizedBox(height:6),FilledButton.icon(onPressed:enabled?()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert):null,icon:const Icon(Icons.volume_up),label:const Text('تجربة الصوت')),const SizedBox(height:6)])))));if(mounted){final p=await SharedPreferences.getInstance();setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);}}
+ Future<Position?> _getReportPosition()async{
+  try{
+   var permission=await Geolocator.checkPermission();
+   if(permission==LocationPermission.denied)permission=await Geolocator.requestPermission();
+   if(permission==LocationPermission.denied||permission==LocationPermission.deniedForever||!await Geolocator.isLocationServiceEnabled())return current;
+   return await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:12));
+  }catch(_){return current;}
+ }
+ Future<void> sendEmergencyAlert()async{
+  final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+   title:const Text('طلب استغاثة طارئ؟'),
+   content:const Text('سيتم إرسال رسالة عاجلة إلى الإدارة مع موقعك الحالي إن أمكن. استخدمها عند وجود خطر حقيقي أو حادث.'),
+   actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton(style:FilledButton.styleFrom(backgroundColor:Colors.red),onPressed:()=>Navigator.pop(ctx,true),child:const Text('إرسال الاستغاثة'))]));
+  if(confirmed!=true)return;
+  try{
+   final p=await _getReportPosition();
+   final location=p==null?'الموقع الحالي غير متاح': 'الموقع: ${p.latitude}, ${p.longitude}\nالخريطة: https://maps.google.com/?q=${p.latitude},${p.longitude}';
+   await Api.call('POST','/messages',{'body':'🆘 استغاثة طارئة من السائق ${Api.user?['fullName']??''}. أرجو التواصل فوراً.\n$location'});
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor:Colors.red,content:Text('تم إرسال الاستغاثة إلى الإدارة. حاول الاتصال بها أيضاً إذا كان الخطر فورياً.')));
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال الاستغاثة: ${e.toString().replaceFirst('Exception: ','')}')));}
+ }
+ Future<void> reportRoadHazard()async{
+  final kind=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+   const Padding(padding:EdgeInsets.all(16),child:Text('ما نوع الخطر على الطريق؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
+   for(final item in const <MapEntry<String,String>>[MapEntry('حفرة في الطريق','pothole'),MapEntry('مطب غير معلّم','speed bump'),MapEntry('طريق متضرر أو مكسّر','damaged road'),MapEntry('عائق أو جسم على الطريق','road obstacle')])
+    ListTile(leading:const Icon(Icons.warning_amber_rounded,color:Colors.deepOrange),title:Text(item.key,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.value))
+  ])));
+  if(kind==null)return;
+  try{
+   final p=await _getReportPosition();
+   if(p==null){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر تحديد موقع البلاغ. فعّل GPS وحاول مجدداً.')));return;}
+   final url='https://maps.google.com/?q=${p.latitude},${p.longitude}';
+   await Api.call('POST','/messages',{'body':'📍 بلاغ خطر على الطريق: $kind\nالمبلّغ: ${Api.user?['fullName']??'السائق'}\nالموقع: ${p.latitude}, ${p.longitude}\nالخريطة: $url\nيرجى مراجعة البلاغ قبل تعميم التحذير.'});
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال بلاغ الطريق إلى الإدارة مع الموقع.')));
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال البلاغ: ${e.toString().replaceFirst('Exception: ','')}')));}
+ }
  Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
  Future<void> requestShift()async{final today=baghdadNow();final date=await showDatePicker(context:context,initialDate:today.add(const Duration(days:1)),firstDate:today,lastDate:today.add(const Duration(days:30)));if(date==null||!mounted)return;final time=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:9,minute:0));if(time==null||!mounted)return;final start=DateTime(date.year,date.month,date.day,time.hour,time.minute);final end=start.add(const Duration(hours:8));try{await Api.call('POST','/shift/request',{'startAt':baghdadToUtc(start).toIso8601String(),'endAt':baghdadToUtc(end).toIso8601String()});if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال طلب الدوام إلى الإدارة للموافقة')));await loadShift();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
 Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;await stopBackgroundTracking();if(mounted)setState(()=>{tracking=false,status=message});}
@@ -740,6 +776,13 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(colors:[navy,Color(0xff164a87)]),borderRadius:BorderRadius.circular(20)),child:Row(children:[Column(children:[AnimatedScale(scale:speedKmh>1?1.07:1,duration:const Duration(milliseconds:250),child:const Icon(Icons.motorcycle,color:orange,size:48)),const SizedBox(height:2),Row(mainAxisSize:MainAxisSize.min,children:[RotationTransition(turns:bikeWheelController,child:const Icon(Icons.circle_outlined,color:Colors.white70,size:15)),const SizedBox(width:25),RotationTransition(turns:bikeWheelController,child:const Icon(Icons.circle_outlined,color:Colors.white70,size:15))])]),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text('أهلاً '+(Api.user?['fullName']??'سائقنا').toString(),maxLines:2,softWrap:true,overflow:TextOverflow.visible,textAlign:TextAlign.right,style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)),Text(activeShift?'شفتك جارٍ الآن':scheduledShift?'شفتك مجدول':'لا يوجد شفت مجدول',style:const TextStyle(color:Colors.white70)),Text(speedKmh>1?'الدراجة متحركة':'الدراجة متوقفة',style:TextStyle(color:speedKmh>1?const Color(0xff86efac):const Color(0xfffca5a5),fontSize:16,fontWeight:FontWeight.w800))])),const SizedBox(width:10),Builder(builder:(ctx){final user=Api.user??{};final photo=(user['photo_url']??user['avatar_url']??user['image_url']??'').toString();final name=(user['fullName']??user['full_name']??'س').toString().trim();return CircleAvatar(radius:27,backgroundColor:Colors.white,child:photo.startsWith('http')?ClipOval(child:Image.network(photo,width:54,height:54,fit:BoxFit.cover,errorBuilder:(_,__,___)=>Center(child:Text(name.isEmpty?'س':name.characters.first,style:const TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:20))))):Text(name.isEmpty?'س':name.characters.first,style:const TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:20)));})])),
  const SizedBox(height:12),
  Row(children:[Expanded(child:OutlinedButton.icon(onPressed:openWhatsApp,icon:const Icon(Icons.chat,color:Color(0xff25D366)),label:const Text('فتح الواتساب'),style:OutlinedButton.styleFrom(foregroundColor:Color(0xff25D366)))),const SizedBox(width:10),Expanded(child:OutlinedButton.icon(onPressed:callManager,icon:const Icon(Icons.call),label:const Text('اتصال بالمدير')))]),
+ const SizedBox(height:10),
+ Row(children:[
+  Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة'))),
+  const SizedBox(width:10),
+  Expanded(child:OutlinedButton.icon(style:OutlinedButton.styleFrom(foregroundColor:Colors.deepOrange,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:reportRoadHazard,icon:const Icon(Icons.report_problem_outlined),label:const Text('بلاغ خطر طريق')))
+ ]),
+ const SizedBox(height:12),
  const SizedBox(height:12),
  if(shift==null||shift?['status']=='completed')Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:cardColor,borderRadius:BorderRadius.circular(20)),child:Column(children:[const Icon(Icons.event_busy,color:orange,size:42),const SizedBox(height:8),Text('لا يوجد دوام محدد حالياً',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)),const SizedBox(height:5),Text('تواصل مع الإدارة لتحديد موعد بداية ونهاية دوامك.',textAlign:TextAlign.center,style:TextStyle(color:secondaryText)),const SizedBox(height:10),FilledButton.icon(onPressed:requestShift,icon:const Icon(Icons.send),label:const Text('طلب دوام جديد من الإدارة')),const SizedBox(height:6),OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة'))),icon:const Icon(Icons.chat),label:const Text('مراسلة الإدارة'))]))
  else Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:cardColor,borderRadius:BorderRadius.circular(20),border:Border.all(color:activeShift?Colors.green.withOpacity(.25):const Color(0xffe4eaf3))),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

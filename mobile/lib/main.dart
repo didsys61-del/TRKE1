@@ -413,6 +413,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
  Timer? refreshTimer,statsTimer;
  Map<String,dynamic>? location;
  double speedKmh=0,distanceKm=0;
+ bool hasSpeedSample=false;
  DateTime? stationarySince,shiftStart;
  String roadLabel='جارٍ فحص نوع الطريق...';
  bool roadLoading=false;
@@ -426,7 +427,8 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   final a=n(old?['latitude']),b=n(old?['longitude']),x=n(next['latitude']),y=n(next['longitude']);
   final same=old!=null&&a!=null&&b!=null&&x!=null&&y!=null&&Geolocator.distanceBetween(a,b,x,y)<15;
   var speed=n(next['speed'])==null?0:n(next['speed'])!*3.6;
-  if(old!=null&&a!=null&&b!=null&&x!=null&&y!=null&&oldTime!=null&&newTime!=null&&newTime.isAfter(oldTime)){speed=Geolocator.distanceBetween(a,b,x,y)/newTime.difference(oldTime).inMilliseconds*3600;}
+  if(n(next['speed'])!=null)hasSpeedSample=true;
+  if(old!=null&&a!=null&&b!=null&&x!=null&&y!=null&&oldTime!=null&&newTime!=null&&newTime.isAfter(oldTime)){speed=Geolocator.distanceBetween(a,b,x,y)/newTime.difference(oldTime).inMilliseconds*3600;hasSpeedSample=true;}
   if(speed<1&&same){stationarySince??=DateTime.now();}else{stationarySince=null;}
   speedKmh=speed.clamp(0,160).toDouble();
   location=next;
@@ -461,7 +463,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   finally{if(mounted)setState(()=>roadLoading=false);}
  }
  String _roadType(String h)=>switch(h){'motorway'=>'طريق سريع','trunk'=>'طريق رئيسي','primary'=>'شارع رئيسي','secondary'=>'شارع ثانوي','tertiary'=>'شارع محلي','residential'=>'شارع سكني','service'=>'طريق خدمة',_=>'طريق'};
- String _traffic(){if(speedKmh>20)return 'سير سلس';if(speedKmh>=2&&speedKmh<=15)return 'في ازدحام — تقدير حسب السرعة';if(speedKmh<1&&stationarySince!=null&&DateTime.now().difference(stationarySince!)>=const Duration(minutes:5))return 'متوقف / قد يكون الطريق مسدوداً';if(speedKmh<1)return 'متوقف مؤقتاً';return 'حركة بطيئة أو متوسطة';}
+ String _traffic(){if(!hasSpeedSample)return 'بانتظار تحديثات GPS كافية';if(speedKmh>20)return 'سير سلس';if(speedKmh>=2&&speedKmh<=15)return 'في ازدحام — تقدير حسب السرعة';if(speedKmh<1&&stationarySince!=null&&DateTime.now().difference(stationarySince!)>=const Duration(minutes:5))return 'متوقف / قد يكون الطريق مسدوداً';if(speedKmh<1)return 'متوقف مؤقتاً';return 'حركة بطيئة أو متوسطة';}
  Color _trafficColor(){final s=_traffic();if(s=='سير سلس')return Colors.green;if(s.startsWith('في ازدحام'))return Colors.deepOrange;if(s.startsWith('متوقف /'))return Colors.red;return Colors.blueGrey;}
  String _elapsed(){if(shiftStart==null)return 'وقت بداية الشفت غير متاح';final d=DateTime.now().difference(shiftStart!);if(d.isNegative)return 'لم يبدأ الشفت بعد';final h=d.inHours,m=d.inMinutes.remainder(60);if(h==1)return 'ساعة و $m دقيقة';if(h>1)return '$h ساعات و $m دقيقة';return '$m دقيقة';}
  Widget metric(String title,String value,IconData icon){final dark=Theme.of(context).brightness==Brightness.dark;return Container(padding:const EdgeInsets.all(13),decoration:BoxDecoration(color:dark?const Color(0xff1e293b):Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[Icon(icon,color:blue,size:22),const SizedBox(height:5),Text(value,textAlign:TextAlign.center,style:TextStyle(fontSize:16,fontWeight:FontWeight.bold,color:dark?Colors.white:navy)),Text(title,style:TextStyle(fontSize:11,color:dark?Colors.white70:Colors.black54))]));}
@@ -471,7 +473,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   return Scaffold(appBar:AppBar(title:Text('تفاصيل $name'),actions:[IconButton(onPressed:_refreshLocation,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(14),children:[
    SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(18),child:FlutterMap(mapController:mapController,options:MapOptions(initialCenter:center,initialZoom:lat==null?11:16),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),if(lat!=null&&lng!=null)MarkerLayer(markers:[Marker(point:center,width:55,height:55,child:const Icon(Icons.motorcycle,color:orange,size:42))]),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])]))),
    const SizedBox(height:12),
-   GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:8,crossAxisSpacing:8,childAspectRatio:1.8,children:[metric('السرعة الحالية',speedKmh.toStringAsFixed(1)+' كم/س',Icons.speed),metric('المسافة اليوم',distanceKm.toStringAsFixed(2)+' كم',Icons.route),metric('الوقت المنقضي من الدوام',_elapsed(),Icons.work_history),metric('آخر تحديث',stamp(location)?.toString().substring(11,16)??'--',Icons.update)]),
+   GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:8,crossAxisSpacing:8,childAspectRatio:1.8,children:[metric('السرعة الحالية',hasSpeedSample?speedKmh.toStringAsFixed(1)+' كم/س':'--',Icons.speed),metric('المسافة اليوم',distanceKm.toStringAsFixed(2)+' كم',Icons.route),metric('الوقت المنقضي من الدوام',_elapsed(),Icons.work_history),metric('آخر تحديث',stamp(location)?.toString().substring(11,16)??'--',Icons.update)]),
    const SizedBox(height:12),
    Card(color:dark?const Color(0xff1e293b):Colors.white,child:ListTile(leading:Icon(speedKmh>20?Icons.check_circle:speedKmh>=2?Icons.traffic:Icons.pause_circle_filled,color:trafficColor),title:Text(_traffic(),textAlign:TextAlign.right,style:TextStyle(color:trafficColor,fontWeight:FontWeight.bold)),subtitle:const Text('مؤشر تقديري من تغيّر نقاط GPS، وليس بيانات مرور مباشرة',textAlign:TextAlign.right))),
    Card(color:dark?const Color(0xff1e293b):Colors.white,child:ListTile(leading:Icon(roadLabel=='طريق ترابي'?Icons.terrain:Icons.alt_route,color:roadLabel=='طريق ترابي'?Colors.deepOrange:blue),title:Text(roadLabel,textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:navy,fontWeight:FontWeight.bold)),subtitle:Text('OpenStreetMap / Overpass المجاني',textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white70:Colors.black54)),trailing:roadLoading?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):null)),

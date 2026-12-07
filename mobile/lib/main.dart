@@ -424,7 +424,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   final a=n(old?['latitude']),b=n(old?['longitude']),x=n(next['latitude']),y=n(next['longitude']);
   final same=old!=null&&a!=null&&b!=null&&x!=null&&y!=null&&Geolocator.distanceBetween(a,b,x,y)<15;
   var speed=n(next['speed'])==null?0:n(next['speed'])!*3.6;
-  if(same&&oldTime!=null&&newTime!=null&&newTime.isAfter(oldTime)){speed=Geolocator.distanceBetween(a!,b!,x!,y!)/newTime.difference(oldTime).inMilliseconds*3600;}
+  if(old!=null&&a!=null&&b!=null&&x!=null&&y!=null&&oldTime!=null&&newTime!=null&&newTime.isAfter(oldTime)){speed=Geolocator.distanceBetween(a,b,x,y)/newTime.difference(oldTime).inMilliseconds*3600;}
   if(speed<1&&same){stationarySince??=DateTime.now();}else{stationarySince=null;}
   speedKmh=speed.clamp(0,160).toDouble();
   location=next;

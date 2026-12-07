@@ -25,6 +25,43 @@ jobs:
           channel: stable
       - name: Generate Android platform files
         run: flutter create --platforms=android .
+      - name: Enable Android core library desugaring
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          p = next((x for x in candidates if x.exists()), None)
+          if p is None:
+              raise SystemExit("Android app Gradle file was not generated")
+          s = p.read_text()
+          if p.suffix == ".kts":
+              if "isCoreLibraryDesugaringEnabled" not in s:
+                  s, n = re.subn(r"(compileOptions\\s*\\{)", r"\\1\\n        isCoreLibraryDesugaringEnabled = true", s, count=1)
+                  if n != 1:
+                      raise SystemExit("Could not find compileOptions in build.gradle.kts")
+              dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+              if dep not in s:
+                  m = re.search(r"dependencies\\s*\\{", s)
+                  if m:
+                      s = s[:m.end()] + "\\n    " + dep + s[m.end():]
+                  else:
+                      s += "\\ndependencies {\\n    " + dep + "\\n}\\n"
+          else:
+              if "coreLibraryDesugaringEnabled true" not in s:
+                  s, n = re.subn(r"(compileOptions\\s*\\{)", r"\\1\\n        coreLibraryDesugaringEnabled true", s, count=1)
+                  if n != 1:
+                      raise SystemExit("Could not find compileOptions in build.gradle")
+              dep = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+              if dep not in s:
+                  m = re.search(r"dependencies\\s*\\{", s)
+                  if m:
+                      s = s[:m.end()] + "\\n    " + dep + s[m.end():]
+                  else:
+                      s += "\\ndependencies {\\n    " + dep + "\\n}\\n"
+          p.write_text(s)
+          print("Enabled core library desugaring in", p)
+          PY
       - name: Add location permissions
         run: |
           python3 - <<'PY'

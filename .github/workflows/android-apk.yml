@@ -85,7 +85,7 @@ jobs:
           service = '''    <service
                   android:name="id.flutter.flutter_background_service.BackgroundService"
                   android:foregroundServiceType="location"
-                  android:exported="false" />'''
+                  android:exported="true" />'''
           if "id.flutter.flutter_background_service.BackgroundService" not in s:
               s = s.replace("</application>", service + "\n</application>")
           p.write_text(s)

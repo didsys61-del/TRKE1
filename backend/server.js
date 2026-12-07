@@ -257,6 +257,11 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
   const q=await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy) VALUES($1,$2,$3,$4) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null]);
   const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
+  const lateJobs=await pool.query(`SELECT id,title,due_at FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned' AND due_at IS NOT NULL AND due_at<NOW() AND NOT EXISTS(SELECT 1 FROM operational_events e WHERE e.event_type='delivery_late' AND e.details->>'jobId'=delivery_jobs.id::text)`,[req.user.id]);
+  for(const job of lateJobs.rows){
+    const event=await pool.query("INSERT INTO operational_events(driver_id,event_type,severity,details) VALUES($1,'delivery_late','warning',$2) RETURNING *",[req.user.id,JSON.stringify({jobId:job.id,title:job.title,dueAt:job.due_at})]);
+    io.to("managers").emit("delivery:late",{driverId:req.user.id,fullName:req.user.fullName,job,event:event.rows[0]});
+  }
   const zones=await pool.query("SELECT * FROM geo_zones WHERE active=TRUE");
   if(zones.rowCount){
    const insideNow=zones.rows.some(z=>distanceKm({latitude,longitude},{latitude:Number(z.latitude),longitude:Number(z.longitude)})*1000<=Number(z.radius_m));

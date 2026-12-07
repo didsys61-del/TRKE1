@@ -30,13 +30,23 @@ jobs:
           marker = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
           permissions = '''<uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>'''
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'''
           if "ACCESS_FINE_LOCATION" not in s:
               s = s.replace(marker, marker + "\n    " + permissions)
               p.write_text(s)
           biometric = '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
           if "USE_BIOMETRIC" not in s:
               s = s.replace(marker, marker + "\n    " + biometric)
+          service = '''    <service
+                  android:name="id.flutter.flutter_background_service.BackgroundService"
+                  android:foregroundServiceType="location"
+                  android:exported="false" />'''
+          if "id.flutter.flutter_background_service.BackgroundService" not in s:
+              s = s.replace("</application>", service + "\n</application>")
           p.write_text(s)
           for main_activity in Path("android/app/src/main").rglob("MainActivity.kt"):
               code = main_activity.read_text()

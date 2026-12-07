@@ -8,6 +8,10 @@ on:
       - "mobile/**"
       - ".github/workflows/android-apk.yml"
 
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest

@@ -163,9 +163,9 @@ app.post("/drivers/:id/shifts",auth,managerOnly,asyncRoute(async(req,res)=>{
     const status=startAt<=now&&endAt>now?"active":"scheduled";
     let q;
     if(open.rowCount){
-      q=await client.query("UPDATE driver_shifts SET start_at=$2,end_at=$3,status=$4,started_at=CASE WHEN $4='active' THEN COALESCE(started_at,$2) ELSE NULL END,ended_at=NULL WHERE id=$1 RETURNING *",[open.rows[0].id,startAt.toISOString(),endAt.toISOString(),status]);
+      q=await client.query("UPDATE driver_shifts SET start_at=$2::timestamptz,end_at=$3::timestamptz,status=$4::text,started_at=CASE WHEN $4::text='active' THEN COALESCE(started_at,$2::timestamptz) ELSE NULL::timestamptz END,ended_at=NULL WHERE id=$1 RETURNING *",[open.rows[0].id,startAt.toISOString(),endAt.toISOString(),status]);
     } else {
-      q=await client.query("INSERT INTO driver_shifts(driver_id,start_at,end_at,status,started_at,created_by) VALUES($1,$2,$3,$4,CASE WHEN $4='active' THEN $2 ELSE NULL END,$5) RETURNING *",[req.params.id,startAt.toISOString(),endAt.toISOString(),status,req.user.id]);
+      q=await client.query("INSERT INTO driver_shifts(driver_id,start_at,end_at,status,started_at,created_by) VALUES($1,$2::timestamptz,$3::timestamptz,$4::text,CASE WHEN $4::text='active' THEN $2::timestamptz ELSE NULL::timestamptz END,$5) RETURNING *",[req.params.id,startAt.toISOString(),endAt.toISOString(),status,req.user.id]);
     }
     await client.query("COMMIT");
     res.status(open.rowCount?200:201).json({shift:q.rows[0],updated:open.rowCount>0,timezone:"Asia/Baghdad"});
@@ -290,7 +290,7 @@ app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)
 }));
 app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>{
   const date=String(req.query.date||new Date().toISOString().slice(0,10));
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
   const start=new Date(date+"T00:00:00+03:00"), end=new Date(start.getTime()+86400000);
   if(!Number.isFinite(start.getTime())) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
   const driver=await pool.query("SELECT id,full_name,username,active FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
@@ -367,7 +367,7 @@ io.on("connection",socket=>{
     const typing=payload.typing===true;
     if(socket.user.role==="manager"){
       const recipient=String(payload.recipientId||"");
-      if(/^\\d+$/.test(recipient)) io.to("user:"+recipient).emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"الإدارة",typing});
+      if(/^\d+$/.test(recipient)) io.to("user:"+recipient).emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"الإدارة",typing});
     }else{
       io.to("managers").emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"السائق",typing});
     }

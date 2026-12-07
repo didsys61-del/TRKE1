@@ -80,7 +80,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
     final userId=_notificationUserIdFromToken(token);
     final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
     final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
-    if(userId!=null&&messages.isNotEmpty){
+    if(userId!=null){
      final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
      final last=prefs.getInt('trke1_last_notified_message_id');
      if(last==null){

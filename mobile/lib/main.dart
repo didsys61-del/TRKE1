@@ -238,7 +238,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   await Navigator.push(context,MaterialPageRoute(builder:(_)=>DriverDetailsPage(driver:Map<String,dynamic>.from(d),initialLocation:found==null?null:Map<String,dynamic>.from(found),distanceKm:distances[d['id'].toString()]??0.0)));
  }
  Future<void> callDriver(dynamic d)async{final phone=(d['phone']??d['phone_number']??d['mobile']??'').toString().trim();if(phone.isEmpty){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يوجد رقم هاتف محفوظ لهذا السائق')));return;}final uri=Uri(scheme:'tel',path:phone);if(await canLaunchUrl(uri)){await launchUrl(uri);}else if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح تطبيق الهاتف')));}}
- bool locationIsFresh(dynamic l){final t=DateTime.tryParse((l['recorded_at']??'').toString());return t!=null&&DateTime.now().difference(t.toLocal()).inSeconds<120;}
+ bool locationIsFresh(dynamic l){final t=baghdadDateTime(l['recorded_at']);return t!=null&&baghdadNow().difference(t).inSeconds<120;}
  Widget home(){
   final active=drivers.where((d)=>d['active']==true).length;
   final online=locations.length;
@@ -277,7 +277,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
  Widget locationTile(dynamic l){final t=baghdadDateTime(l['recorded_at']);final dark=Theme.of(context).brightness==Brightness.dark;final ds=drivers.where((x)=>x['id'].toString()==(l['driver_id']??'').toString()).toList();final fresh=ds.isNotEmpty&&ds.first['active']==true&&locationIsFresh(l);final dot=fresh?Colors.green:(t==null?Colors.grey:Colors.deepOrange);return Card(color:dark?const Color(0xff1e293b):Colors.white,elevation:0,child:Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(children:[ListTile(leading:CircleAvatar(backgroundColor:dark?const Color(0xff334155):const Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:dark?Colors.white:blue)),title:Text((l['full_name']??'سائق').toString(),textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:Colors.black87,fontWeight:FontWeight.bold)),onTap:ds.isEmpty?null:()=>showDriverDetails(ds.first,location:l),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right,style:TextStyle(color:dark?const Color(0xff94a3b8):Colors.black54)),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.circle,color:dot,size:10),const SizedBox(height:4),Text(fresh?'نشط':t==null?'بلا تحديث':'متأخر',style:TextStyle(fontSize:10,color:dot))])),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton.icon(onPressed:()=>setState(()=>{focusDriverId=(l['driver_id']??'').toString(),tab=1}),icon:const Icon(Icons.map_outlined,size:18),label:const Text('عرض على الخريطة')),TextButton.icon(onPressed:ds.isEmpty?null:()=>callDriver(ds.first),icon:const Icon(Icons.call,size:18),label:const Text('اتصال')),const SizedBox(width:8)])])));}
  Widget mapView(){
   final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();
-  final stale=valid.where((l){final t=DateTime.tryParse((l['recorded_at']??'').toString());return t==null||DateTime.now().difference(t.toLocal()).inMinutes>=2;}).length;
+  final stale=valid.where((l){final t=DateTime.tryParse((l['recorded_at']??'').toString());return t==null||baghdadNow().difference(baghdadDateTime(l['recorded_at'])!).inMinutes>=2;}).length;
   final fresh=valid.length-stale;
   final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();final focused=valid.where((l)=>l['driver_id'].toString()==focusDriverId).toList();final mapCenter=focused.isNotEmpty?LatLng((focused.first['latitude'] as num).toDouble(),(focused.first['longitude'] as num).toDouble()):(pts.isEmpty?const LatLng(33.3152,44.3661):pts.first);
   return Column(children:[
@@ -298,7 +298,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
      MarkerLayer(markers:valid.map((l){
      final t=baghdadDateTime(l['recorded_at']);
      final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();
-     final old=t==null||DateTime.now().difference(t).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
+     final old=t==null||baghdadNow().difference(t!).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
      final name=(l['full_name']??'سائق').toString();
      return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:124,height:76,child:GestureDetector(onTap:(){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();if(ds.isNotEmpty)showDriverDetails(ds.first,location:l);},child:Column(mainAxisSize:MainAxisSize.min,children:[
       Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
@@ -396,7 +396,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
  }
  Widget reportMetric(String label,String value,IconData icon,Color color)=>Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:color.withOpacity(.09),borderRadius:BorderRadius.circular(13),border:Border.all(color:color.withOpacity(.22))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.center,children:[Icon(icon,color:color,size:20),const Spacer(),Text(value,style:TextStyle(color:color,fontWeight:FontWeight.w900,fontSize:17)),Text(label,style:const TextStyle(color:Colors.black54,fontSize:11))]));
  String formatMinutes(int n)=>n>=60?'${n~/60} س ${n%60} د':'$n دقيقة';
- String formatReportTime(dynamic value){final d=baghdadDateTime(value);return d==null?'--':d.hour.toString().padLeft(2,'0')+':'+d.minute.toString().padLeft(2,'0');}
+ String formatReportTime(dynamic value){final d=baghdadDateTime(value);return d==null?'--':DateFormatHelper.time(d);}
  Future<void> pickReportDate()async{final picked=await showDatePicker(context:context,initialDate:DateTime.tryParse(reportDate)??DateTime.now(),firstDate:DateTime.now().subtract(const Duration(days:365)),lastDate:DateTime.now());if(picked==null||!mounted)return;setState(()=>reportDate='${picked.year.toString().padLeft(4,'0')}-${picked.month.toString().padLeft(2,'0')}-${picked.day.toString().padLeft(2,'0')}');await loadReports();}
 
 }
@@ -438,7 +438,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   if(x!=null&&y!=null&&(a==null||b==null||Geolocator.distanceBetween(a,b,x,y)>30)){mapController.move(LatLng(x,y),16);_updateRoad();}
  }
  Future<void> _refreshLocation()async{try{final r=await Api.call('GET','/locations/latest');final rows=List<dynamic>.from(r['locations']??[]);final found=rows.where((v)=>v['driver_id'].toString()==widget.driver['id'].toString()).toList();if(found.isNotEmpty){final next=Map<String,dynamic>.from(found.first);if(next.toString()!=location.toString())applyLocation(next);}}catch(_){}}
- Future<void> _refreshStats()async{try{final r=await Api.call('GET','/drivers/${widget.driver['id']}/shifts/current');final s=r['shift'];if(s is Map){final start=DateTime.tryParse((s['started_at']??s['start_at']??'').toString())?.toLocal();if(start!=null&&mounted)setState(()=>shiftStart=start);}final d=await Api.call('GET','/drivers/${widget.driver['id']}/distance-today');if(mounted&&d['distanceKm'] is num)setState(()=>distanceKm=(d['distanceKm'] as num).toDouble());}catch(_){}}
+ Future<void> _refreshStats()async{try{final r=await Api.call('GET','/drivers/${widget.driver['id']}/shifts/current');final s=r['shift'];if(s is Map){final start=baghdadDateTime(s['started_at']??s['start_at']);if(start!=null&&mounted)setState(()=>shiftStart=start);}final d=await Api.call('GET','/drivers/${widget.driver['id']}/distance-today');if(mounted&&d['distanceKm'] is num)setState(()=>distanceKm=(d['distanceKm'] as num).toDouble());}catch(_){}}
  Future<void> _updateRoad()async{
   final lat=n(location?['latitude']),lng=n(location?['longitude']);
   if(lat==null||lng==null){if(mounted)setState(()=>roadLabel='لا تتوفر إحداثيات لفحص الطريق');return;}

@@ -410,15 +410,15 @@ class DriverDetailsPage extends StatefulWidget{
 class _DriverDetailsPageState extends State<DriverDetailsPage>{
  static final Map<String,Map<String,dynamic>> roadCache={};
  final MapController mapController=MapController();
- Timer? refreshTimer;
+ Timer? refreshTimer,statsTimer;
  Map<String,dynamic>? location;
  double speedKmh=0,distanceKm=0;
  DateTime? stationarySince,shiftStart;
  String roadLabel='جارٍ فحص نوع الطريق...';
  bool roadLoading=false;
- @override void initState(){super.initState();location=widget.initialLocation;distanceKm=widget.distanceKm;shiftStart=_getShiftStart(widget.driver);_updateRoad();refreshTimer=Timer.periodic(const Duration(seconds:5),(_)=>_refreshLocation());}
+ @override void initState(){super.initState();location=widget.initialLocation;distanceKm=widget.distanceKm;shiftStart=_getShiftStart(widget.driver);_updateRoad();_refreshStats();refreshTimer=Timer.periodic(const Duration(seconds:5),(_)=>_refreshLocation());statsTimer=Timer.periodic(const Duration(seconds:30),(_)=>_refreshStats());}
  DateTime? _getShiftStart(Map<String,dynamic> d){final s=d['current_shift']??d['shift'];final raw=d['shift_start_at']??d['shiftStartAt']??d['start_at']??(s is Map?(s['start_at']??s['startAt']):null);return DateTime.tryParse((raw??'').toString())?.toLocal();}
- @override void dispose(){refreshTimer?.cancel();super.dispose();}
+ @override void dispose(){refreshTimer?.cancel();statsTimer?.cancel();super.dispose();}
  double? n(dynamic v)=>v is num?v.toDouble():double.tryParse((v??'').toString());
  DateTime? stamp(Map<String,dynamic>? v)=>DateTime.tryParse((v?['recorded_at']??v?['recordedAt']??'').toString())?.toLocal();
  void applyLocation(Map<String,dynamic> next){
@@ -434,6 +434,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   if(x!=null&&y!=null&&(a==null||b==null||Geolocator.distanceBetween(a,b,x,y)>30)){mapController.move(LatLng(x,y),16);_updateRoad();}
  }
  Future<void> _refreshLocation()async{try{final r=await Api.call('GET','/locations/latest');final rows=List<dynamic>.from(r['locations']??[]);final found=rows.where((v)=>v['driver_id'].toString()==widget.driver['id'].toString()).toList();if(found.isNotEmpty){final next=Map<String,dynamic>.from(found.first);if(next.toString()!=location.toString())applyLocation(next);}}catch(_){}}
+ Future<void> _refreshStats()async{try{final r=await Api.call('GET','/drivers/${widget.driver['id']}/shifts/current');final s=r['shift'];if(s is Map){final start=DateTime.tryParse((s['started_at']??s['start_at']??'').toString())?.toLocal();if(start!=null&&mounted)setState(()=>shiftStart=start);}final d=await Api.call('GET','/drivers/${widget.driver['id']}/distance-today');if(mounted&&d['distanceKm'] is num)setState(()=>distanceKm=(d['distanceKm'] as num).toDouble());}catch(_){}}
  Future<void> _updateRoad()async{
   final lat=n(location?['latitude']),lng=n(location?['longitude']);
   if(lat==null||lng==null){if(mounted)setState(()=>roadLabel='لا تتوفر إحداثيات لفحص الطريق');return;}

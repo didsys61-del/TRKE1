@@ -165,12 +165,11 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   );
   return RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.fromLTRB(14,12,14,18),children:[
    Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,colors:[Color(0xff06152f),Color(0xff123c70)]),borderRadius:BorderRadius.circular(23),border:Border.all(color:orange.withOpacity(.35))),child:Row(children:[
-    Container(width:54,height:54,decoration:BoxDecoration(color:orange,borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.delivery_dining,color:navy,size:36)),
-    const Spacer(),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
-     const Text('TRKE1',style:TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.w900,letterSpacing:1)),
+    Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+     const Text('مرحباً بك',style:TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.w900)),
      Text('مرحباً، ${(Api.user?['fullName']??'المدير').toString()}',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)),
      const Text('لوحة التحكم الرئيسية',style:TextStyle(color:Colors.white70,fontSize:11))
-    ])
+    ]),const Spacer(),Container(width:54,height:54,decoration:BoxDecoration(color:orange,borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.delivery_dining,color:navy,size:36))
    ])),
    const SizedBox(height:17),
    Row(children:[TextButton.icon(onPressed:()=>setState(()=>tab=1),icon:const Icon(Icons.arrow_back_ios,size:13),label:const Text('عرض الخريطة')),const Spacer(),Text('ملخص الأسطول اليوم',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:Theme.of(context).brightness==Brightness.dark?const Color(0xffe2e8f0):navy))]),
@@ -191,7 +190,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();
   final stale=valid.where((l){final t=DateTime.tryParse((l['recorded_at']??'').toString());return t==null||DateTime.now().difference(t.toLocal()).inMinutes>=2;}).length;
   final fresh=valid.length-stale;
-  final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();
+  final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();final focused=valid.where((l)=>l['driver_id'].toString()==focusDriverId).toList();final mapCenter=focused.isNotEmpty?LatLng((focused.first['latitude'] as num).toDouble(),(focused.first['longitude'] as num).toDouble()):(pts.isEmpty?const LatLng(33.3152,44.3661):pts.first);
   return Column(children:[
    Padding(padding:const EdgeInsets.fromLTRB(12,10,12,6),child:Row(children:[
     const Spacer(),const Text('المتابعة المباشرة للسائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))
@@ -204,7 +203,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
     Expanded(child:Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(12)),child:Column(children:[Text(valid.length.toString(),style:const TextStyle(color:blue,fontSize:20,fontWeight:FontWeight.bold)),const Text('على الخريطة',style:TextStyle(fontSize:11))])))
    ])),
    if(stale>0)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfffff1df),borderRadius:BorderRadius.circular(12)),child:Text('مساعد المتابعة: يوجد $stale سائق/سائقين لم يصل موقعهم خلال آخر دقيقتين. تواصل معهم للتأكد من اتصال GPS.',textAlign:TextAlign.right,style:const TextStyle(color:Color(0xff8a4b00),fontSize:12)))),
-   Expanded(child:FlutterMap(options:MapOptions(initialCenter:pts.isEmpty?const LatLng(33.3152,44.3661):pts.first,initialZoom:pts.isEmpty?11:13),children:[
+   Expanded(child:FlutterMap(options:MapOptions(initialCenter:mapCenter,initialZoom:focusDriverId!=null?16:(pts.isEmpty?11:13)),children:[
     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
     CircleLayer(circles:zones.where((z)=>z['active']==true).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
      MarkerLayer(markers:valid.map((l){

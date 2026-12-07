@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
@@ -18,6 +21,67 @@ DateTime baghdadNow()=>DateTime.now().toUtc().add(const Duration(hours:3));
 DateTime? baghdadDateTime(dynamic value){final d=DateTime.tryParse((value??'').toString());return d==null?null:d.toUtc().add(const Duration(hours:3));}
 DateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.minute).subtract(const Duration(hours:3));
 const secureStore=FlutterSecureStorage();
+const bgChannelId='trke1_location_tracking';
+Future<void> configureBackgroundTracking() async {
+ final service=FlutterBackgroundService();
+ await service.configure(
+  androidConfiguration:AndroidConfiguration(
+   onStart:backgroundTrackingEntry,autoStart:false,autoStartOnBoot:false,isForegroundMode:true,
+   notificationChannelId:bgChannelId,
+   initialNotificationTitle:'TRKE1 — التتبع نشط',
+   initialNotificationContent:'يتم إرسال موقعك طوال مدة الشفت',
+   foregroundServiceNotificationId:7711,
+   foregroundServiceTypes:[AndroidForegroundType.location],
+  ),
+  iosConfiguration:IosConfiguration(autoStart:false,onForeground:backgroundTrackingEntry,onBackground:backgroundTrackingIosBackground),
+ );
+}
+@pragma('vm:entry-point')
+Future<bool> backgroundTrackingIosBackground(ServiceInstance service) async {
+ WidgetsFlutterBinding.ensureInitialized();
+ ui.DartPluginRegistrant.ensureInitialized();
+ return true;
+}
+@pragma('vm:entry-point')
+void backgroundTrackingEntry(ServiceInstance service) async {
+ WidgetsFlutterBinding.ensureInitialized();
+ ui.DartPluginRegistrant.ensureInitialized();
+ Timer? timer;
+ bool sending=false;
+ service.on('stopTracking').listen((_) {timer?.cancel();service.stopSelf();});
+ final storage=const FlutterSecureStorage();
+ timer=Timer.periodic(const Duration(seconds:15),(t) async {
+  if(sending)return;
+  sending=true;
+  try {
+   final prefs=await SharedPreferences.getInstance();
+   if(!(prefs.getBool('trke1_bg_tracking_active')??false)){t.cancel();service.stopSelf();return;}
+   final token=await storage.read(key:'trke1_session_token');
+   if(token==null||token.isEmpty){t.cancel();service.stopSelf();return;}
+   final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
+   final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
+   if(shiftResponse.statusCode>=400)return;
+   final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
+   final active=shiftData['shift'] is Map && shiftData['shift']['status']=='active';
+   if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
+   if(!await Geolocator.isLocationServiceEnabled())return;
+   final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:20));
+   await http.post(Uri.parse(apiBase+'/locations'),headers:headers,body:jsonEncode({'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy})).timeout(const Duration(seconds:20));
+  } catch (_) {
+  } finally {sending=false;}
+ });
+}
+Future<void> startBackgroundTracking() async {
+ final prefs=await SharedPreferences.getInstance();
+ await prefs.setBool('trke1_bg_tracking_active',true);
+ final service=FlutterBackgroundService();
+ if(!await service.isRunning())await service.startService();
+}
+Future<void> stopBackgroundTracking() async {
+ final prefs=await SharedPreferences.getInstance();
+ await prefs.setBool('trke1_bg_tracking_active',false);
+ FlutterBackgroundService().invoke('stopTracking');
+}
 final ValueNotifier<ThemeMode> appThemeMode=ValueNotifier(ThemeMode.light);
 final ValueNotifier<Locale> appLocale=ValueNotifier(const Locale('ar'));
 String t(String ar,String en)=>appLocale.value.languageCode=='ar'?ar:en;
@@ -27,6 +91,7 @@ Future<void> playDriverAlertSound()async{try{final p=await SharedPreferences.get
 final localAuth=LocalAuthentication();
 Future<void> main() async {
  WidgetsFlutterBinding.ensureInitialized();
+ await configureBackgroundTracking();
  final preferences=await SharedPreferences.getInstance();
  appThemeMode.value=preferences.getBool('trke1_dark_theme')==false?ThemeMode.light:ThemeMode.dark;
  appLocale.value=Locale(preferences.getString('trke1_language')??'ar');
@@ -504,10 +569,25 @@ class _DriverState extends State<DriverPage>{
  Future<void> toggleAlertSound()async{final p=await SharedPreferences.getInstance();alertSoundEnabled=!alertSoundEnabled;await p.setBool('driver_alert_sound',alertSoundEnabled);if(mounted){setState((){});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alertSoundEnabled?'تم تشغيل صوت التنبيهات':'تم كتم صوت التنبيهات')));}}
  Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
  Future<void> requestShift()async{final today=baghdadNow();final date=await showDatePicker(context:context,initialDate:today.add(const Duration(days:1)),firstDate:today,lastDate:today.add(const Duration(days:30)));if(date==null||!mounted)return;final time=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:9,minute:0));if(time==null||!mounted)return;final start=DateTime(date.year,date.month,date.day,time.hour,time.minute);final end=start.add(const Duration(hours:8));try{await Api.call('POST','/shift/request',{'startAt':baghdadToUtc(start).toIso8601String(),'endAt':baghdadToUtc(end).toIso8601String()});if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال طلب الدوام إلى الإدارة للموافقة')));await loadShift();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
-stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;if(mounted)setState(()=>{tracking=false,status=message});}
- Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع');if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS');setState(()=>{tracking=true,status='التتبع يعمل الآن'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
- Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إنهاء الشفت؟'),content:const Text('سيتم إيقاف GPS وإنهاء دوامك. لن تتمكن من بدء شفت جديد بنفسك.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('رجوع')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
- String durationText(Duration d){final safe=d.isNegative?Duration.zero:d;final days=safe.inDays,h=safe.inHours.remainder(24),m=safe.inMinutes.remainder(60);if(days>0)return '$days يوم و $h ساعة';if(h>0)return '$h ساعة و $m دقيقة';if(m>0)return '$m دقيقة';return 'أقل من دقيقة';}
+Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;await stopBackgroundTracking();if(mounted)setState(()=>{tracking=false,status=message});}
+ Future<void> ensureLocationPermissions()async{
+  var permission=await Geolocator.checkPermission();
+  if(permission==LocationPermission.denied)permission=await Geolocator.requestPermission();
+  if(permission==LocationPermission.denied||permission==LocationPermission.deniedForever)throw Exception('اسمح للتطبيق بالوصول إلى الموقع من إعدادات الهاتف');
+  if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل خدمة GPS قبل بدء الشفت');
+  if(permission!=LocationPermission.always){
+   final open=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(
+    title:const Text('السماح بالموقع في الخلفية'),
+    content:const Text('حتى يستمر إرسال موقعك عند إطفاء الشاشة أو تصغير التطبيق، افتح إعدادات أذونات TRKE1 واختر الموقع ثم «السماح طوال الوقت».'),
+    actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('لاحقاً')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('فتح الإعدادات'))]));
+   if(open==true){await Geolocator.openAppSettings();await Future<void>.delayed(const Duration(seconds:2));permission=await Geolocator.checkPermission();}
+   if(permission!=LocationPermission.always)throw Exception('يلزم اختيار «السماح طوال الوقت» لتفعيل التتبع عند إطفاء الشاشة');
+  }
+ }
+ Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{await ensureLocationPermissions();await startBackgroundTracking();setState(()=>{tracking=true,status='التتبع يعمل في الخلفية طوال مدة الشفت'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;previous=v;current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});current=v;if(mounted)setState(()=>status='آخر إرسال: '+TimeOfDay.now().format(context));}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
+ Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إنهاء الشفت؟'),content:const Text('سيتم إيقاف GPS وإنهاء دوامك. لن تتمكن من بدء شفت جديد بنفسك.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('رجوع')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS والتتبع في الخلفية.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
+ String hourWord(int h)=>h==1?'ساعة':h==2?'ساعتان':(h>=3&&h<=10?'ساعات':'ساعة');
+ String durationText(Duration d){final safe=d.isNegative?Duration.zero:d;final days=safe.inDays,h=safe.inHours.remainder(24),m=safe.inMinutes.remainder(60);if(days>0)return '$days يوم و ${hourWord(h)}';if(h>0)return '${h} ${hourWord(h)} و $m دقيقة';if(m>0)return '$m دقيقة';return 'أقل من دقيقة';}
  String shiftCountdown(DateTime start){final diff=start.difference(now);if(diff.isNegative)return 'موعد البداية';if(diff.inHours<24)return durationText(diff);return 'موعد الدوام: '+DateFormatHelper.dateTime(start);}
  @override void dispose(){sub?.cancel();heartbeat?.cancel();shiftTimer?.cancel();clock?.cancel();driverSocket?.dispose();super.dispose();}
  @override Widget build(BuildContext c){final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[IconButton(tooltip:'محادثة مع الإدارة',onPressed:(){setState(()=>unreadMessages=0);Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة')));},icon:Stack(clipBehavior:Clip.none,children:[const Icon(Icons.chat_bubble_outline),if(unreadMessages>0)Positioned(top:-7,right:-9,child:Container(padding:const EdgeInsets.symmetric(horizontal:5,vertical:2),decoration:const BoxDecoration(color:Colors.red,shape:BoxShape.circle),constraints:const BoxConstraints(minWidth:18,minHeight:18),child:Text(unreadMessages>99?'99+':'$unreadMessages',style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))))])),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v){if(v=='sound')toggleAlertSound();else if(v=='language')toggleAppLanguage();else if(v=='theme')toggleAppTheme();else if(v=='bio')manageBiometrics(context);else if(v=='logout'){if(tracking){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الدوام. أنهِ الدوام أولاً.')));}else logout(context);}},itemBuilder:(_)=>[PopupMenuItem(value:'sound',child:ListTile(dense:true,leading:Icon(alertSoundEnabled?Icons.notifications_active:Icons.notifications_off),title:Text(alertSoundEnabled?'كتم صوت التنبيهات':'تشغيل صوت التنبيهات'))),const PopupMenuItem(value:'language',child:ListTile(dense:true,leading:Icon(Icons.language),title:Text('تغيير اللغة'))),PopupMenuItem(value:'theme',child:ListTile(dense:true,leading:Icon(Icons.dark_mode),title:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي'))),const PopupMenuItem(value:'bio',child:ListTile(dense:true,leading:Icon(Icons.fingerprint),title:Text('البصمة والوجه'))),const PopupMenuItem(value:'logout',child:ListTile(dense:true,leading:Icon(Icons.logout),title:Text('تسجيل الخروج')))])]),body:ListView(padding:const EdgeInsets.all(14),children:[

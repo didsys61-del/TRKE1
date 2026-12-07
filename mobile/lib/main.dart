@@ -64,7 +64,9 @@ void backgroundTrackingEntry(ServiceInstance service) async {
    final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
    if(shiftResponse.statusCode>=400)return;
    final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
-   final active=shiftData['shift'] is Map && shiftData['shift']['status']=='active';
+   final shiftRow=shiftData['shift'];
+   final endAt=shiftRow is Map?DateTime.tryParse((shiftRow['end_at']??'').toString()):null;
+   final active=shiftRow is Map && shiftRow['status']=='active' && endAt!=null && endAt.isAfter(DateTime.now().toUtc());
    if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
    if(!await Geolocator.isLocationServiceEnabled())return;
    final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:20));

@@ -47,9 +47,21 @@ Future<bool> backgroundTrackingIosBackground(ServiceInstance service) async {
  return true;
 }
 @pragma('vm:entry-point')
+int? _notificationUserIdFromToken(String token){
+ try{
+  final parts=token.split('.');
+  if(parts.length!=3)return null;
+  final payload=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1])))) as Map<String,dynamic>;
+  return int.tryParse((payload['id']??'').toString());
+ }catch(_){return null;}
+}
 void backgroundTrackingEntry(ServiceInstance service) async {
  WidgetsFlutterBinding.ensureInitialized();
  ui.DartPluginRegistrant.ensureInitialized();
+ final notifications=FlutterLocalNotificationsPlugin();
+ await notifications.initialize(const InitializationSettings(android:AndroidInitializationSettings('@mipmap/ic_launcher')));
+ const alertChannel=AndroidNotificationChannel('trke1_alerts','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
+ await notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(alertChannel);
  Timer? timer;
  bool sending=false;
  service.on('stopTracking').listen((_) {timer?.cancel();service.invoke('trackingStopped');service.stopSelf();});
@@ -63,6 +75,29 @@ void backgroundTrackingEntry(ServiceInstance service) async {
    final token=await storage.read(key:'trke1_session_token');
    if(token==null||token.isEmpty){t.cancel();service.stopSelf();return;}
    final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
+   final messagesResponse=await http.get(Uri.parse(apiBase+'/messages'),headers:headers).timeout(const Duration(seconds:15));
+   if(messagesResponse.statusCode==200){
+    final userId=_notificationUserIdFromToken(token);
+    final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
+    final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
+    if(userId!=null&&messages.isNotEmpty){
+     final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
+     final last=prefs.getInt('trke1_last_notified_message_id');
+     if(last==null){
+      await prefs.setInt('trke1_last_notified_message_id',newest);
+     }else{
+      for(final message in messages){
+       final id=int.tryParse((message['id']??'').toString())??0;
+       final recipient=int.tryParse((message['recipient_id']??'').toString());
+       if(id>last&&recipient==userId&&message['read_at']==null){
+        final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
+        await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, const NotificationDetails(android:AndroidNotificationDetails('trke1_alerts','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:true)));
+       }
+      }
+      if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
+     }
+    }
+   }
    final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
    if(shiftResponse.statusCode>=400)return;
    final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
@@ -108,7 +143,11 @@ final localAuth=LocalAuthentication();
 Future<void> main() async {
  WidgetsFlutterBinding.ensureInitialized();
  const channel=AndroidNotificationChannel(bgChannelId,'تتبع TRKE1',description:'إشعار دائم أثناء دوام السائق',importance:Importance.low);
- await bgNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(channel);
+ const alertChannel=AndroidNotificationChannel('trke1_alerts','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
+ final androidNotifications=bgNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+ await androidNotifications?.createNotificationChannel(channel);
+ await androidNotifications?.createNotificationChannel(alertChannel);
+ await androidNotifications?.requestNotificationsPermission();
  await configureBackgroundTracking();
  final preferences=await SharedPreferences.getInstance();
  appThemeMode.value=preferences.getBool('trke1_dark_theme')==false?ThemeMode.light:ThemeMode.dark;

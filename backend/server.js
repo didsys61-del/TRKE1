@@ -80,6 +80,22 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS delivery_jobs_driver_status_idx ON delivery_jobs(assigned_driver_id,status);
+    ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+    CREATE TABLE IF NOT EXISTS shift_requests (
+      id BIGSERIAL PRIMARY KEY, driver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      requested_start_at TIMESTAMPTZ NOT NULL, requested_end_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','cancelled')),
+      note TEXT, reviewed_by BIGINT REFERENCES users(id), reviewed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CHECK(requested_end_at>requested_start_at)
+    );
+    CREATE INDEX IF NOT EXISTS shift_requests_status_time_idx ON shift_requests(status,created_at DESC);
+    CREATE TABLE IF NOT EXISTS operational_events (
+      id BIGSERIAL PRIMARY KEY, driver_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL, event_type TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'info', details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS operational_events_time_idx ON operational_events(created_at DESC);
   `);
   const username = process.env.ADMIN_USERNAME;
   const password = process.env.ADMIN_PASSWORD;
@@ -164,6 +180,65 @@ app.get("/shift/current",auth,asyncRoute(async(req,res)=>{
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
   const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 ORDER BY start_at DESC LIMIT 1",[req.user.id]);
   res.json({shift:q.rows[0]||null});
+}));
+app.post("/shift/request",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  const startAt=new Date(req.body?.startAt),endAt=new Date(req.body?.endAt);
+  if(!Number.isFinite(startAt.getTime())||!Number.isFinite(endAt.getTime())||endAt<=startAt||endAt-startAt>18*60*60*1000)
+    return res.status(400).json({error:"حدد بداية ونهاية صحيحتين لمدة لا تتجاوز 18 ساعة"});
+  const active=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND end_at>NOW()",[req.user.id]);
+  if(active.rowCount) return res.status(409).json({error:"أنهِ دوامك الحالي أولاً"});
+  const pending=await pool.query("SELECT id FROM shift_requests WHERE driver_id=$1 AND status='pending'",[req.user.id]);
+  if(pending.rowCount) return res.status(409).json({error:"لديك طلب دوام بانتظار موافقة الإدارة"});
+  const q=await pool.query("INSERT INTO shift_requests(driver_id,requested_start_at,requested_end_at,note) VALUES($1,$2,$3,$4) RETURNING *",[req.user.id,startAt.toISOString(),endAt.toISOString(),String(req.body?.note||"").slice(0,500)]);
+  await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$1,'shift_requested','info',$2)",[req.user.id,JSON.stringify({requestId:q.rows[0].id})]);
+  io.to("managers").emit("shift:request",q.rows[0]);
+  res.status(201).json({request:q.rows[0]});
+}));
+app.get("/shift/request",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role==="manager"){
+    const q=await pool.query("SELECT r.*,u.full_name AS driver_name FROM shift_requests r JOIN users u ON u.id=r.driver_id WHERE r.status='pending' ORDER BY r.created_at ASC");
+    return res.json({requests:q.rows});
+  }
+  const q=await pool.query("SELECT * FROM shift_requests WHERE driver_id=$1 ORDER BY created_at DESC LIMIT 10",[req.user.id]);
+  res.json({requests:q.rows});
+}));
+app.patch("/shift/request/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const decision=req.body?.decision;
+  if(!["approved","rejected"].includes(decision)) return res.status(400).json({error:"قرار غير صالح"});
+  const client=await pool.connect();
+  try{
+    await client.query("BEGIN");
+    const rq=await client.query("SELECT * FROM shift_requests WHERE id=$1 FOR UPDATE",[req.params.id]);
+    if(!rq.rowCount||rq.rows[0].status!=="pending"){await client.query("ROLLBACK");return res.status(409).json({error:"الطلب غير موجود أو تمت مراجعته"});}
+    const r=rq.rows[0];
+    if(decision==="approved"){
+      const open=await client.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') FOR UPDATE",[r.driver_id]);
+      if(open.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"لدى السائق وردية مجدولة أو نشطة بالفعل"});}
+      const now=new Date();
+      const status=new Date(r.requested_start_at)<=now&&new Date(r.requested_end_at)>now?"active":"scheduled";
+      await client.query("INSERT INTO driver_shifts(driver_id,start_at,end_at,status,started_at,created_by) VALUES($1,$2,$3,$4,CASE WHEN $4='active' THEN $2 ELSE NULL END,$5)",[r.driver_id,r.requested_start_at,r.requested_end_at,status,req.user.id]);
+    }
+    const updated=await client.query("UPDATE shift_requests SET status=$2,reviewed_by=$3,reviewed_at=NOW() WHERE id=$1 RETURNING *",[r.id,decision,req.user.id]);
+    await client.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$2,$3,'info',$4)",[r.driver_id,req.user.id,"shift_"+decision,JSON.stringify({requestId:r.id})]);
+    await client.query("COMMIT");
+    io.to("user:"+r.driver_id).emit("shift:request-result",updated.rows[0]);
+    res.json({request:updated.rows[0]});
+  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+}));
+app.get("/manager/overview",auth,managerOnly,asyncRoute(async(_req,res)=>{
+  const q=await pool.query(`SELECT u.id AS driver_id,u.full_name,
+    l.latitude,l.longitude,l.recorded_at AS last_gps_at,
+    sh.status AS shift_status,sh.start_at,sh.end_at,
+    CASE WHEN l.id IS NULL THEN 'no_gps' WHEN l.recorded_at<NOW()-interval '90 seconds' THEN 'gps_stale' ELSE 'gps_recent' END AS gps_state
+    FROM users u LEFT JOIN LATERAL(SELECT * FROM locations WHERE driver_id=u.id ORDER BY recorded_at DESC LIMIT 1) l ON TRUE
+    LEFT JOIN LATERAL(SELECT status,start_at,end_at FROM driver_shifts WHERE driver_id=u.id AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1) sh ON TRUE
+    WHERE u.role='driver' AND u.active=TRUE ORDER BY u.id`);
+  res.json({drivers:q.rows});
+}));
+app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
+  const q=await pool.query(`SELECT e.*,u.full_name AS driver_name FROM operational_events e LEFT JOIN users u ON u.id=e.driver_id ORDER BY e.created_at DESC LIMIT 200`);
+  res.json({events:q.rows});
 }));
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
@@ -357,15 +432,27 @@ app.patch("/dispatch/jobs/:id/complete",auth,managerOnly,asyncRoute(async(req,re
  if(!q.rowCount)return res.status(404).json({error:"الطلب غير موجود أو مكتمل مسبقاً"});
  res.json({job:q.rows[0]});
 }));
+app.patch("/dispatch/jobs/:id/deadline",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const dueAt=req.body?.dueAt?new Date(req.body.dueAt):null;
+  if(req.body?.dueAt&&(!Number.isFinite(dueAt.getTime()))) return res.status(400).json({error:"موعد التسليم غير صالح"});
+  const q=await pool.query("UPDATE delivery_jobs SET due_at=$1 WHERE id=$2 AND status='assigned' RETURNING *",[dueAt?dueAt.toISOString():null,req.params.id]);
+  if(!q.rowCount)return res.status(404).json({error:"الطلب غير موجود أو مكتمل"});
+  res.json({job:q.rows[0]});
+}));
+app.get("/dispatch/jobs/driver",auth,asyncRoute(async(req,res)=>{
+  if(req.user.role!=="driver")return res.status(403).json({error:"حساب السائق فقط"});
+  const q=await pool.query("SELECT * FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned' ORDER BY due_at NULLS LAST,created_at",[req.user.id]);
+  res.json({jobs:q.rows});
+}));
 app.post("/dispatch/jobs",auth,managerOnly,asyncRoute(async(req,res)=>{
- const {title,latitude,longitude,driverId}=req.body||{};
+ const {title,latitude,longitude,driverId,dueAt}=req.body||{};
  if(!String(title||"").trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)||!driverId)
   return res.status(400).json({error:"بيانات الطلب أو السائق غير مكتملة"});
  const driver=await pool.query(`SELECT u.id FROM users u WHERE u.id=$1 AND u.role='driver' AND u.active=TRUE
   AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())
   AND EXISTS(SELECT 1 FROM locations l WHERE l.driver_id=u.id AND l.recorded_at>NOW()-interval '3 minutes')`,[driverId]);
  if(!driver.rowCount)return res.status(409).json({error:"السائق لم يعد مؤهلاً: تحقق من نشاطه ودوامه وآخر موقع"});
- const q=await pool.query("INSERT INTO delivery_jobs(title,latitude,longitude,assigned_driver_id) VALUES($1,$2,$3,$4) RETURNING *",[String(title).trim(),latitude,longitude,driverId]);
+ const due=dueAt?new Date(dueAt):null;if(dueAt&&(!Number.isFinite(due.getTime())))return res.status(400).json({error:"موعد التسليم غير صالح"});\n  const q=await pool.query("INSERT INTO delivery_jobs(title,latitude,longitude,assigned_driver_id,due_at) VALUES($1,$2,$3,$4,$5) RETURNING *",[String(title).trim(),latitude,longitude,driverId,due?due.toISOString():null]);
  res.status(201).json({job:q.rows[0]});
 }));
 

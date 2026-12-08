@@ -27,7 +27,9 @@ DateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.mi
 const secureStore=FlutterSecureStorage();
 const bgChannelId='trke1_location_tracking';
 final bgNotifications=FlutterLocalNotificationsPlugin();
+bool _backgroundTrackingConfigured = false;
 Future<void> configureBackgroundTracking() async {
+ if (_backgroundTrackingConfigured) return;
  final service=FlutterBackgroundService();
  await service.configure(
   androidConfiguration:AndroidConfiguration(
@@ -40,6 +42,7 @@ Future<void> configureBackgroundTracking() async {
   ),
   iosConfiguration:IosConfiguration(autoStart:false,onForeground:backgroundTrackingEntry,onBackground:backgroundTrackingIosBackground),
  );
+ _backgroundTrackingConfigured = true;
 }
 @pragma('vm:entry-point')
 Future<bool> backgroundTrackingIosBackground(ServiceInstance service) async {
@@ -114,6 +117,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
  });
 }
 Future<void> startBackgroundTracking() async {
+ await configureBackgroundTracking();
  final prefs=await SharedPreferences.getInstance();
  await prefs.setBool('trke1_bg_tracking_active',true);
  final service=FlutterBackgroundService();
@@ -150,100 +154,140 @@ Future<void> _runStartupStep(String name, Future<void> Function() step) async {
  }
 }
 
-Future<void> main() async {
- WidgetsFlutterBinding.ensureInitialized();
-
- // A failure in an optional native plugin must not prevent the app UI from opening.
- FlutterError.onError = (details) {
-  FlutterError.presentError(details);
-  debugPrint('TRKE1 Flutter error: ${details.exception}');
- };
- ui.PlatformDispatcher.instance.onError = (error, stackTrace) {
-  debugPrint('TRKE1 uncaught platform error: $error');
-  debugPrintStack(stackTrace: stackTrace);
-  return true;
- };
-
- appThemeMode.value = ThemeMode.dark;
- appLocale.value = const Locale('ar');
-
- await _runStartupStep('notification channels', () async {
-  const channel = AndroidNotificationChannel(
-   bgChannelId,
-   'تتبع TRKE1',
-   description: 'إشعار دائم أثناء دوام السائق',
-   importance: Importance.low,
-  );
-  const alertChannel = AndroidNotificationChannel(
-   'trke1_alerts',
-   'تنبيهات TRKE1',
-   description: 'تنبيهات الإدارة والرسائل المهمة للسائق',
-   importance: Importance.max,
-   playSound: true,
-  );
-  final androidNotifications = bgNotifications
-   .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-  await androidNotifications?.createNotificationChannel(channel);
-  await androidNotifications?.createNotificationChannel(alertChannel);
-  await androidNotifications?.requestNotificationsPermission();
- });
-
- await _runStartupStep('background tracking configuration', configureBackgroundTracking);
-
- await _runStartupStep('saved preferences', () async {
-  final preferences = await SharedPreferences.getInstance();
-  appThemeMode.value = preferences.getBool('trke1_dark_theme') == false
-   ? ThemeMode.light : ThemeMode.dark;
-  appLocale.value = Locale(preferences.getString('trke1_language') ?? 'ar');
- });
-
- // Secure storage and biometric hardware differ between Android vendors.
- // Treat saved-session restoration as best effort; always fall back to LoginPage.
- try {
-  final saved = await secureStore.read(key: 'trke1_session_token');
-  final bioEnabled = await secureStore.read(key: 'trke1_biometric_enabled') == 'true';
-  if (saved != null && saved.isNotEmpty) {
-   Api.token = saved;
-   try {
-    final allowed = !bioEnabled || await localAuth.authenticate(
-     localizedReason: 'افتح حسابك في TRKE1',
-     options: const AuthenticationOptions(biometricOnly: true, stickyAuth: true),
+Future<void> _initializeOptionalServices() async {
+  await _runStartupStep('notification channels', () async {
+    const channel = AndroidNotificationChannel(
+      bgChannelId,
+      'تتبع TRKE1',
+      description: 'إشعار دائم أثناء دوام السائق',
+      importance: Importance.low,
     );
-    if (allowed) {
-     final me = await Api.call('GET', '/me');
-     Api.user = Map<String, dynamic>.from(me['user']);
-    } else {
-     Api.token = null;
-    }
-   } catch (error, stackTrace) {
-    debugPrint('TRKE1 saved-session restore failed: $error');
-    debugPrintStack(stackTrace: stackTrace);
-    Api.token = null;
-    Api.user = null;
-   }
-  }
- } catch (error, stackTrace) {
-  debugPrint('TRKE1 secure storage unavailable; showing login: $error');
-  debugPrintStack(stackTrace: stackTrace);
-  Api.token = null;
-  Api.user = null;
- }
+    const alertChannel = AndroidNotificationChannel(
+      'trke1_alerts',
+      'تنبيهات TRKE1',
+      description: 'تنبيهات الإدارة والرسائل المهمة للسائق',
+      importance: Importance.max,
+      playSound: true,
+    );
+    final androidNotifications = bgNotifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await androidNotifications?.createNotificationChannel(channel);
+    await androidNotifications?.createNotificationChannel(alertChannel);
+    await androidNotifications?.requestNotificationsPermission();
+  });
 
- runApp(TRKE1App(
-  home: Api.user == null
-   ? const LoginPage()
-   : Api.user!['role'] == 'manager' ? const ManagerPage() : const DriverPage(),
- ));
-
- // Start push SDK only after the first frame so a push/plugin problem cannot
- // block the first screen from being displayed.
- WidgetsBinding.instance.addPostFrameCallback((_) {
-  unawaited(_runStartupStep('OneSignal initialization', () async {
-   await OneSignalService.initialize();
-   await OneSignalService.requestPermission();
-  }));
- });
+  await _runStartupStep('OneSignal initialization', () async {
+    await OneSignalService.initialize();
+    await OneSignalService.requestPermission();
+  });
 }
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('TRKE1 Flutter error: ${details.exception}');
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stackTrace) {
+    debugPrint('TRKE1 uncaught platform error: $error');
+    debugPrintStack(stackTrace: stackTrace);
+    return true;
+  };
+
+  // Render the first Flutter frame before touching any optional native plugin.
+  runApp(const TRKE1App(home: StartupGate()));
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(_initializeOptionalServices());
+  });
+}
+
+class StartupGate extends StatefulWidget {
+  const StartupGate({super.key});
+
+  @override
+  State<StartupGate> createState() => _StartupGateState();
+}
+
+class _StartupGateState extends State<StartupGate> {
+  Widget? _destination;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_restoreSession());
+    });
+  }
+
+  Future<void> _restoreSession() async {
+    Widget destination = const LoginPage();
+    try {
+      await _runStartupStep('saved preferences', () async {
+        final preferences = await SharedPreferences.getInstance();
+        appThemeMode.value = preferences.getBool('trke1_dark_theme') == false
+            ? ThemeMode.light
+            : ThemeMode.dark;
+        appLocale.value = Locale(preferences.getString('trke1_language') ?? 'ar');
+      });
+
+      String? saved;
+      try {
+        saved = await secureStore.read(key: 'trke1_session_token');
+        final bioEnabled =
+            await secureStore.read(key: 'trke1_biometric_enabled') == 'true';
+        if (saved != null && saved.isNotEmpty) {
+          Api.token = saved;
+          final allowed = !bioEnabled ||
+              await localAuth.authenticate(
+                localizedReason: 'افتح حسابك في TRKE1',
+                options: const AuthenticationOptions(
+                  biometricOnly: true,
+                  stickyAuth: true,
+                ),
+              );
+          if (allowed) {
+            final me = await Api.call('GET', '/me');
+            Api.user = Map<String, dynamic>.from(me['user']);
+            destination = Api.user!['role'] == 'manager'
+                ? const ManagerPage()
+                : const DriverPage();
+          } else {
+            Api.token = null;
+            Api.user = null;
+          }
+        }
+      } catch (error, stackTrace) {
+        debugPrint('TRKE1 session restore failed; showing login: $error');
+        debugPrintStack(stackTrace: stackTrace);
+        Api.token = null;
+        Api.user = null;
+      }
+    } catch (error, stackTrace) {
+      debugPrint('TRKE1 startup preferences failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _destination = destination;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    return _destination ?? const LoginPage();
+  }
+}
+
 class TRKE1App extends StatelessWidget{
  const TRKE1App({super.key,required this.home});final Widget home;
  @override Widget build(BuildContext c)=>ValueListenableBuilder<ThemeMode>(valueListenable:appThemeMode,builder:(context,mode,_)=>ValueListenableBuilder<Locale>(valueListenable:appLocale,builder:(context,locale,_)=>MaterialApp(title:'TRKE1',locale:locale,debugShowCheckedModeBanner:false,themeMode:mode,theme:ThemeData(useMaterial3:true,scaffoldBackgroundColor:pale,colorScheme:ColorScheme.fromSeed(seedColor:blue),appBarTheme:const AppBarTheme(backgroundColor:navy,foregroundColor:Colors.white)),darkTheme:ThemeData(useMaterial3:true,brightness:Brightness.dark,colorScheme:ColorScheme.fromSeed(seedColor:blue,brightness:Brightness.dark),appBarTheme:const AppBarTheme(backgroundColor:Color(0xff071b3b),foregroundColor:Colors.white)),builder:(context,child)=>MediaQuery(data:MediaQuery.of(context).copyWith(alwaysUse24HourFormat:false),child:Directionality(textDirection:locale.languageCode=='ar'?TextDirection.rtl:TextDirection.ltr,child:child??const SizedBox())),home:home)));

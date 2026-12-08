@@ -390,11 +390,12 @@ io.on("connection",socket=>{
 io.on("connection",socket=>{
   socket.on("chat:typing",(payload={})=>{
     const typing=payload.typing===true;
-    if(socket.user.role==="manager"){
-      const recipient=String(payload.recipientId||"");
-      if(/^\d+$/.test(recipient)) io.to("user:"+recipient).emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"الإدارة",typing});
-    }else{
-      io.to("managers").emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"السائق",typing});
+    const recipient=String(payload.recipientId||"");
+    const event={userId:socket.user.id,fullName:socket.user.fullName||(socket.user.role==="manager"?"الإدارة":"الموظف"),typing};
+    if(/^\d+$/.test(recipient) && recipient!==String(socket.user.id)){
+      io.to("user:"+recipient).emit("chat:typing",event);
+    }else if(socket.user.role==="driver"){
+      io.to("managers").emit("chat:typing",event);
     }
   });
 });

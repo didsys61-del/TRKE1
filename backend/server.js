@@ -6,6 +6,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Server } from "socket.io";
 import rateLimit from "express-rate-limit";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { randomUUID } from "node:crypto";
 
 const { Pool } = pg;
 const app = express();
@@ -13,6 +16,12 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CORS_ORIGIN || "*", methods: ["GET","POST"] } });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL?.includes("railway") ? { rejectUnauthorized: false } : undefined });
 const PORT = Number(process.env.PORT || 8080);
+const r2Configured = Boolean(process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY && process.env.R2_BUCKET && process.env.R2_PUBLIC_BASE_URL);
+const mediaStore = r2Configured ? new S3Client({
+  region: "auto",
+  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY }
+}) : null;
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) console.warn("WARNING: JWT_SECRET is not configured");
 
@@ -330,6 +339,31 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
   const last=rows.length?rows[rows.length-1]:null;
   res.json({date,driver:driver.rows[0],distanceKm:Number(km.toFixed(2)),points:rows.length,stopCount:stops,stopMinutes:Math.round(stopMs/60000),shiftMinutes:Math.round(shiftMs/60000),shiftCount:shifts.rowCount,firstLocationAt:rows[0]?.recorded_at||null,lastLocationAt:last?.recorded_at||null,lastLocation:last?{latitude:last.latitude,longitude:last.longitude}:null,shiftStart:firstStart,shiftEnd:lastEnd,stopDetection:"تقديري: توقف محسوب عند ثبات الموقع لمدة 5 دقائق على الأقل مع استمرار وصول GPS"});
 }));
+
+ // Chat media: direct uploads to R2 using short-lived presigned URLs.
+ // Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_PUBLIC_BASE_URL in Railway.
+ app.post("/media/presign",auth,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين الصور والتسجيلات غير مهيأ بعد على الخادم"});
+   const {fileName,contentType,size}=req.body||{};
+   const allowed=new Set(["image/jpeg","image/png","image/webp","audio/mp4","audio/aac","audio/mpeg","audio/ogg","audio/wav"]);
+   const bytes=Number(size);
+   if(!allowed.has(String(contentType)) || !Number.isFinite(bytes) || bytes<1 || bytes>15*1024*1024)
+     return res.status(400).json({error:"نوع الملف أو حجمه غير مسموح (الحد 15 ميغابايت)"});
+   const ext=(String(fileName||"").split(".").pop()||"bin").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,8)||"bin";
+   const key=`messages/${req.user.id}/${Date.now()}-${randomUUID()}.${ext}`;
+   const command=new PutObjectCommand({Bucket:process.env.R2_BUCKET,Key:key,ContentType:contentType,Metadata:{owner:String(req.user.id)}});
+   const uploadUrl=await getSignedUrl(mediaStore,command,{expiresIn:300});
+   const publicUrl=process.env.R2_PUBLIC_BASE_URL.replace(/\/$/,"")+"/"+key.split("/").map(encodeURIComponent).join("/");
+   res.json({uploadUrl,publicUrl,key,expiresIn:300});
+ }));
+ app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
+   const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
+   const iceServers=[{urls:["stun:stun.l.google.com:19302","stun:stun1.l.google.com:19302"]}];
+   if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
+     iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
+   res.json({iceServers,turnConfigured:iceServers.length>1});
+ }));
+
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
   if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
@@ -388,6 +422,25 @@ io.on("connection",socket=>{
   socket.join(`user:${socket.user.id}`);
 });
 io.on("connection",socket=>{
+
+  const allowedCallPeer=async(peerId)=>{
+    if(!/^\d+$/.test(String(peerId||"")) || String(peerId)===String(socket.user.id)) return false;
+    const peer=await pool.query("SELECT id,role,active FROM users WHERE id=$1",[peerId]);
+    if(!peer.rowCount || !peer.rows[0].active) return false;
+    if(socket.user.role==="manager") return peer.rows[0].role==="driver";
+    return ["manager","driver"].includes(peer.rows[0].role);
+  };
+  for(const eventName of ["call:offer","call:answer","call:ice","call:end"]){
+    socket.on(eventName,async(payload={})=>{
+      try{
+        const peerId=payload.recipientId;
+        if(!await allowedCallPeer(peerId)) return;
+        const safePayload={...payload,senderId:socket.user.id,senderName:socket.user.fullName||"مستخدم"};
+        delete safePayload.token;
+        io.to("user:"+peerId).emit(eventName,safePayload);
+      }catch(error){console.error("call signaling error",error);}
+    });
+  }
   socket.on("chat:typing",(payload={})=>{
     const typing=payload.typing===true;
     const recipient=String(payload.recipientId||"");

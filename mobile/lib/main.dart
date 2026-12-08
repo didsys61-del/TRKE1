@@ -20,6 +20,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
@@ -222,6 +223,9 @@ class StartupGate extends StatefulWidget {
 class _StartupGateState extends State<StartupGate> {
   Widget? _destination;
   bool _loading = true;
+  bool _downloadingUpdate = false;
+  double _downloadProgress = 0;
+  String? _updateDownloadError;
 
   @override
   void initState() {
@@ -287,11 +291,51 @@ class _StartupGateState extends State<StartupGate> {
     });
   }
 
+  Future<void> _downloadAndInstallUpdate(String downloadUrl, int remoteBuild, StateSetter setDialogState) async {
+    final client = http.Client();
+    setDialogState(() {
+      _downloadingUpdate = true;
+      _downloadProgress = 0;
+      _updateDownloadError = null;
+    });
+    try {
+      final response = await client.send(http.Request('GET', Uri.parse(downloadUrl))).timeout(const Duration(minutes: 2));
+      if (response.statusCode != 200) throw Exception('تعذر تنزيل التحديث (HTTP \${response.statusCode})');
+      final totalBytes = response.contentLength ?? 0;
+      final directory = await getApplicationSupportDirectory();
+      final apkFile = File('\${directory.path}/trke1-update-$remoteBuild.apk');
+      if (await apkFile.exists()) await apkFile.delete();
+      final sink = apkFile.openWrite();
+      var receivedBytes = 0;
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          if (totalBytes > 0) setDialogState(() => _downloadProgress = (receivedBytes / totalBytes).clamp(0.0, 1.0));
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (receivedBytes < 1024) throw Exception('ملف التحديث غير مكتمل أو غير صالح.');
+      final header = await apkFile.openRead(0, 4).fold<List<int>>(<int>[], (bytes, chunk) => bytes..addAll(chunk));
+      if (header.length < 4 || header[0] != 0x50 || header[1] != 0x4b) {
+        await apkFile.delete();
+        throw Exception('الملف الذي تم تنزيله ليس ملف APK صالحاً.');
+      }
+      setDialogState(() => _downloadProgress = 1);
+      await OpenFilex.open(apkFile.path, type: 'application/vnd.android.package-archive');
+    } catch (error) {
+      setDialogState(() => _updateDownloadError = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      client.close();
+      setDialogState(() => _downloadingUpdate = false);
+    }
+  }
+
   Future<void> _checkForUpdate() async {
     try {
-      final response = await http.get(
-        Uri.parse('$apiBase/app/version'),
-      ).timeout(const Duration(seconds: 8));
+      final response = await http.get(Uri.parse('$apiBase/app/version')).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200 || !mounted) return;
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final remoteVersion = (data['version'] ?? '').toString();
@@ -315,31 +359,40 @@ class _StartupGateState extends State<StartupGate> {
       await showDialog<void>(
         context: context,
         barrierDismissible: !force,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
-          content: Text(
-            'الإصدار الحالي: $trke1Version\n'
-            'الإصدار الجديد: $remoteVersion\n'
-            '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
-            textAlign: TextAlign.right,
-          ),
-          actions: [
-            if (!force)
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('لاحقاً'),
-              ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                launchUrl(
-                  Uri.parse(downloadUrl),
-                  mode: LaunchMode.externalApplication,
-                );
-              },
-              child: const Text('التحديث الآن'),
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            icon: const Icon(Icons.system_update_alt, size: 34),
+            title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'الإصدار الحالي: $trke1Version\n'
+                  'الإصدار الجديد: $remoteVersion\n'
+                  '\${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
+                  textAlign: TextAlign.right,
+                ),
+                if (_downloadingUpdate) ...[
+                  const SizedBox(height: 18),
+                  LinearProgressIndicator(value: _downloadProgress > 0 ? _downloadProgress : null),
+                  const SizedBox(height: 8),
+                  Text(_downloadProgress > 0 ? 'جارٍ تنزيل التحديث: \${(_downloadProgress * 100).round()}%' : 'جارٍ الاتصال وتنزيل التحديث...'),
+                ],
+                if (_updateDownloadError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_updateDownloadError!, style: TextStyle(color: Theme.of(context).colorScheme.error), textAlign: TextAlign.center),
+                ],
+              ],
             ),
-          ],
+            actions: [
+              if (!force) TextButton(onPressed: _downloadingUpdate ? null : () => Navigator.pop(dialogContext), child: const Text('لاحقاً')),
+              FilledButton.icon(
+                onPressed: _downloadingUpdate ? null : () => _downloadAndInstallUpdate(downloadUrl, remoteBuild, setDialogState),
+                icon: const Icon(Icons.download),
+                label: Text(_downloadingUpdate ? 'جارٍ التنزيل...' : 'تنزيل وتثبيت التحديث'),
+              ),
+            ],
+          ),
         ),
       );
     } catch (error) {

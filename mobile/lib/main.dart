@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
@@ -14,6 +15,11 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
@@ -908,6 +914,7 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
   }
 }
 
+
 class ChatPage extends StatefulWidget {
  const ChatPage({super.key,this.otherId,required this.otherName});
  final dynamic otherId;
@@ -917,12 +924,18 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
  final input=TextEditingController();
  final scroll=ScrollController();
+ final picker=ImagePicker();
+ final recorder=AudioRecorder();
+ final audioPlayer=AudioPlayer();
  List<dynamic> messages=[];
  Timer? timer;
  io.Socket? socket;
- bool loading=false,sending=false,otherTyping=false;
+ RTCPeerConnection? peer;
+ MediaStream? localStream;
+ bool loading=false,sending=false,otherTyping=false,recording=false,callBusy=false;
  String? error;
  Timer? typingTimer;
+ dynamic incomingCall;
  bool get isManager=>Api.user?['role']=='manager';
  String get path=>widget.otherId==null?'/messages':'/messages?with=${widget.otherId}';
  @override void initState(){
@@ -932,9 +945,13 @@ class _ChatPageState extends State<ChatPage> {
   socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
   socket!.on('message:new',(payload){load();if(Api.user?['role']=='driver')_playIncomingSound();});
   socket!.on('chat:typing',(payload){if(!mounted)return;final id=payload?['userId']?.toString();if(id!=null&&id!=Api.user?['id']?.toString())setState(()=>otherTyping=payload['typing']==true);});
+  socket!.on('call:offer',_onIncomingOffer);
+  socket!.on('call:answer',_onCallAnswer);
+  socket!.on('call:ice',_onRemoteIce);
+  socket!.on('call:end',(_)=>_closeCall(notify:false));
   socket!.connect();
  }
- @override void dispose(){timer?.cancel();typingTimer?.cancel();socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});socket?.dispose();input.dispose();scroll.dispose();super.dispose();}
+ @override void dispose(){timer?.cancel();typingTimer?.cancel();socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});socket?.dispose();input.dispose();scroll.dispose();recorder.dispose();audioPlayer.dispose();_closeCall(notify:false);super.dispose();}
  Future<void> _playIncomingSound()async{await playDriverAlertSound();}
  Future<void> load() async {
   if(loading)return;
@@ -944,11 +961,8 @@ class _ChatPageState extends State<ChatPage> {
    if(!mounted)return;
    final rows=List<dynamic>.from(r['messages']??[]);
    setState(()=>{messages=rows,error=null});
-   if(widget.otherId!=null) {
-    await Api.call('PATCH','/messages/read',{'senderId':widget.otherId});
-   } else if(!isManager) {
-    await Api.call('PATCH','/messages/read',{});
-   }
+   if(widget.otherId!=null) await Api.call('PATCH','/messages/read',{'senderId':widget.otherId});
+   else if(!isManager) await Api.call('PATCH','/messages/read',{});
    WidgetsBinding.instance.addPostFrameCallback((_){if(scroll.hasClients)scroll.jumpTo(scroll.position.maxScrollExtent);});
   } catch(e) {if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}
   finally {loading=false;}
@@ -958,36 +972,134 @@ class _ChatPageState extends State<ChatPage> {
   if(body.isEmpty||sending)return;
   socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});
   setState(()=>sending=true);
-  try {
-   await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});
-   input.clear();
-   await load();
-  } catch(e) {if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+  try {await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});input.clear();await load();}
+  catch(e) {if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
   finally {if(mounted)setState(()=>sending=false);}
+ }
+ Future<void> _uploadMedia(Uint8List bytes,String fileName,String contentType,String kind) async {
+  if(sending)return;
+  setState(()=>sending=true);
+  try {
+   final signed=await Api.call('POST','/media/presign',{'fileName':fileName,'contentType':contentType,'size':bytes.length});
+   final put=await http.put(Uri.parse(signed['uploadUrl']),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:90));
+   if(put.statusCode<200||put.statusCode>=300)throw Exception('تعذر رفع الملف إلى التخزين');
+   final body='media:'+jsonEncode({'kind':kind,'url':signed['publicUrl'],'name':fileName});
+   await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});
+   await load();
+  } catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
+  finally{if(mounted)setState(()=>sending=false);}
+ }
+ Future<void> _pickImage(ImageSource source) async {
+  try {
+   final file=await picker.pickImage(source:source,imageQuality:82,maxWidth:1800,maxHeight:1800);
+   if(file==null)return;
+   final ext=file.name.toLowerCase().split('.').last;
+   final mime=ext=='png'?'image/png':ext=='webp'?'image/webp':'image/jpeg';
+   await _uploadMedia(await file.readAsBytes(),file.name,mime,'image');
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر اختيار الصورة: $e')));}
+ }
+ Future<void> _toggleRecording() async {
+  try {
+   if(recording){
+    final path=await recorder.stop();
+    if(mounted)setState(()=>recording=false);
+    if(path==null)return;
+    final file=File(path);
+    final bytes=await file.readAsBytes();
+    await _uploadMedia(bytes,'voice-${DateTime.now().millisecondsSinceEpoch}.m4a','audio/mp4','audio');
+   }else{
+    if(!await recorder.hasPermission())throw Exception('يرجى السماح باستخدام الميكروفون');
+    final dir=await getTemporaryDirectory();
+    final path='${dir.path}/trke1-${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc,bitRate:64000,sampleRate:24000),path:path);
+    if(mounted)setState(()=>recording=true);
+   }
+  }catch(e){if(mounted){setState(()=>recording=false);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
+ }
+ Widget _messageBody(dynamic raw){
+  final body=(raw??'').toString();
+  if(!body.startsWith('media:'))return Text(body,textAlign:TextAlign.right,style:const TextStyle(fontSize:15,color:navy));
+  try{
+   final media=jsonDecode(body.substring(6)) as Map<String,dynamic>;
+   final url=media['url'].toString();
+   if(media['kind']=='image')return GestureDetector(onTap:()=>showDialog(context:context,builder:(_)=>Dialog(child:InteractiveViewer(child:Image.network(url,fit:BoxFit.contain)))),child:ClipRRect(borderRadius:BorderRadius.circular(10),child:Image.network(url,width:230,height:190,fit:BoxFit.cover,errorBuilder:(_,__,___)=>const Text('تعذر تحميل الصورة'))));
+   return Row(mainAxisSize:MainAxisSize.min,children:[IconButton(onPressed:()=>audioPlayer.play(UrlSource(url)),icon:const Icon(Icons.play_circle_fill,color:blue,size:34)),const Text('رسالة صوتية',style:TextStyle(color:navy))]);
+  }catch(_){return const Text('مرفق غير صالح',style:TextStyle(color:Colors.red));}
+ }
+ Future<Map<String,dynamic>> _iceConfig() async {
+  final result=await Api.call('GET','/calls/ice');
+  return Map<String,dynamic>.from(result);
+ }
+ Future<void> _createPeer() async {
+  final cfg=await _iceConfig();
+  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});
+  localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
+  for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
+  peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':widget.otherId,'candidate':candidate.toMap()});};
+  peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateConnected)setState(()=>callBusy=false);};
+ }
+ Future<void> _startCall() async {
+  if(widget.otherId==null||callBusy)return;
+  setState(()=>callBusy=true);
+  try{
+   await _createPeer();
+   final offer=await peer!.createOffer();
+   await peer!.setLocalDescription(offer);
+   socket?.emit('call:offer',{'recipientId':widget.otherId,'sdp':offer.toMap()});
+   if(mounted)showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('اتصال بـ ${widget.otherName}'),content:const Text('جارٍ الاتصال...'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء'))]));
+  }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
+ }
+ void _onIncomingOffer(dynamic payload) {
+  if(!mounted||payload?['senderId']?.toString()!=widget.otherId?.toString()||callBusy)return;
+  setState(()=>incomingCall=payload);
+  showDialog(context:context,builder:(_)=>AlertDialog(title:Text('مكالمة واردة من ${widget.otherName}'),content:const Text('هل تريد الرد على المكالمة الصوتية؟'),actions:[TextButton(onPressed:(){Navigator.pop(context);socket?.emit('call:end',{'recipientId':widget.otherId});setState(()=>incomingCall=null);},child:const Text('رفض')),FilledButton(onPressed:(){Navigator.pop(context);_acceptCall(payload);},child:const Text('رد'))]));
+ }
+ Future<void> _acceptCall(dynamic payload) async {
+  setState(()=>callBusy=true);
+  try{
+   await _createPeer();
+   final sdp=payload['sdp'];
+   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+   final answer=await peer!.createAnswer();
+   await peer!.setLocalDescription(answer);
+   socket?.emit('call:answer',{'recipientId':widget.otherId,'sdp':answer.toMap()});
+   setState(()=>incomingCall=null);
+   if(mounted)showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('مكالمة مع ${widget.otherName}'),content:const Text('المكالمة الصوتية نشطة'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء المكالمة'))]));
+  }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر الرد: $e')));}
+ }
+ Future<void> _onCallAnswer(dynamic payload) async {
+  if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
+  final sdp=payload['sdp'];
+  await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+ }
+ Future<void> _onRemoteIce(dynamic payload) async {
+  if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
+  final c=payload['candidate'];
+  if(c!=null)await peer!.addCandidate(RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']));
+ }
+ Future<void> _closeCall({bool notify=true}) async {
+  if(notify&&widget.otherId!=null)socket?.emit('call:end',{'recipientId':widget.otherId});
+  try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
+  localStream=null;peer=null;
+  if(mounted){setState(()=>callBusy=false);final nav=Navigator.of(context);if(nav.canPop())nav.pop();}
  }
  @override Widget build(BuildContext context) {
   final myId=Api.user?['id'];
   return Scaffold(
-   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
-    Text(widget.otherName,style:const TextStyle(fontSize:17)),
-    Text(otherTyping?t('يكتب الآن...','typing...'):t('متصل بالمحادثة','Chat active'),style:const TextStyle(fontSize:10,color:Colors.white70))
-   ]),actions:[IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
+   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text(widget.otherName,style:const TextStyle(fontSize:17)),Text(otherTyping?t('يكتب الآن...','typing...'):t('متصل بالمحادثة','Chat active'),style:const TextStyle(fontSize:10,color:Colors.white70))]),actions:[if(widget.otherId!=null)IconButton(tooltip:'مكالمة صوتية',onPressed:callBusy?null:_startCall,icon:const Icon(Icons.call)),IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
    body:Column(children:[
     Container(width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:14,vertical:9),decoration:const BoxDecoration(gradient:LinearGradient(colors:[Color(0xffeaf2ff),Color(0xfffff1df)])),child:const Text('تواصل سريع بين الإدارة والسائق • لا تشارك كلمات المرور أو بيانات حساسة',textAlign:TextAlign.right,style:TextStyle(fontSize:11,color:navy))),
     if(error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(error!,style:const TextStyle(color:Colors.red))),
     Expanded(child:messages.isEmpty?const Center(child:Text('لا توجد رسائل بعد. ابدأ المحادثة الآن.',style:TextStyle(color:Colors.black54))):ListView.builder(controller:scroll,padding:const EdgeInsets.all(12),itemCount:messages.length,itemBuilder:(c,i){
-     final m=messages[i];
-     final mine=m['sender_id'].toString()==myId.toString();
-     final when=baghdadDateTime(m['created_at']);
-     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):const Color(0xffedf2fa),borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
-      Text((m['body']??'').toString(),textAlign:TextAlign.right,style:const TextStyle(fontSize:15,color:navy)),
-      const SizedBox(height:4),Text(when==null?'':TimeOfDay.fromDateTime(when).format(context),style:const TextStyle(fontSize:10,color:Colors.black54))
-     ])));
+     final m=messages[i];final mine=m['sender_id'].toString()==myId.toString();final when=baghdadDateTime(m['created_at']);
+     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):const Color(0xffedf2fa),borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[_messageBody(m['body']),const SizedBox(height:4),Text(when==null?'':TimeOfDay.fromDateTime(when).format(context),style:const TextStyle(fontSize:10,color:Colors.black54))])));
     })),
-    SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(10,7,10,10),child:Row(children:[
+    SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(6,7,6,10),child:Row(children:[
+     IconButton(onPressed:sending?null:()=>showModalBottomSheet(context:context,builder:(_)=>SafeArea(child:Wrap(children:[ListTile(leading:const Icon(Icons.photo_library),title:const Text('اختيار صورة'),onTap:(){Navigator.pop(context);_pickImage(ImageSource.gallery);}),ListTile(leading:const Icon(Icons.camera_alt),title:const Text('التقاط صورة'),onTap:(){Navigator.pop(context);_pickImage(ImageSource.camera);})]))),icon:const Icon(Icons.image,color:blue)),
+     IconButton(onPressed:sending?null:_toggleRecording,icon:Icon(recording?Icons.stop_circle:Icons.mic,color:recording?Colors.red:blue)),
      IconButton.filled(onPressed:sending?null:send,style:IconButton.styleFrom(backgroundColor:orange,foregroundColor:navy),icon:sending?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send)),
-     const SizedBox(width:8),
-     Expanded(child:TextField(controller:input,minLines:1,maxLines:4,textAlign:TextAlign.right,onChanged:(v){socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':v.trim().isNotEmpty});typingTimer?.cancel();typingTimer=Timer(const Duration(seconds:2),()=>socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false}));},onSubmitted:(_)=>send(),decoration:InputDecoration(hintText:t('اكتب رسالتك...','Type a message...'),filled:true,fillColor:Colors.white,contentPadding:const EdgeInsets.symmetric(horizontal:15,vertical:12),border:OutlineInputBorder(borderRadius:BorderRadius.circular(22),borderSide:BorderSide.none))))
+     const SizedBox(width:6),
+     Expanded(child:TextField(controller:input,minLines:1,maxLines:4,textAlign:TextAlign.right,onChanged:(v){socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':v.trim().isNotEmpty});typingTimer?.cancel();typingTimer=Timer(const Duration(seconds:2),()=>socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false}));},onSubmitted:(_)=>send(),decoration:InputDecoration(hintText:recording?'جارٍ تسجيل رسالة صوتية...':t('اكتب رسالتك...','Type a message...'),filled:true,fillColor:Colors.white,contentPadding:const EdgeInsets.symmetric(horizontal:15,vertical:12),border:OutlineInputBorder(borderRadius:BorderRadius.circular(22),borderSide:BorderSide.none))))
     ])))
    ])
   );

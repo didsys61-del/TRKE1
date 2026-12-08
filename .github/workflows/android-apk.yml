@@ -70,6 +70,55 @@ jobs:
           p.write_text(s)
           print("Enabled core library desugaring in", p)
           PY
+      - name: Preserve WorkManager Room constructors for release builds
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((path for path in candidates if path.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file was not generated")
+
+          rules = """# WorkManager creates its Room database reflectively during AndroidX Startup.
+          -keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+          -keep class * extends androidx.room.RoomDatabase { <init>(); }
+          -keep class * extends androidx.work.InputMerger { <init>(); }
+          """
+          rules_path = Path("android/app/proguard-rules.pro")
+          rules_path.write_text(rules)
+
+          source = gradle.read_text()
+          build_types = re.search(r"\\bbuildTypes\\s*\\{", source)
+          if not build_types:
+              raise SystemExit(f"Could not find buildTypes block in {gradle}")
+          release = re.search(r"\\brelease\\s*\\{", source[build_types.end():])
+          if not release:
+              raise SystemExit(f"Could not find release build type in {gradle}")
+          opening = build_types.end() + release.end()
+          depth = 1
+          closing = opening
+          while closing < len(source) and depth:
+              if source[closing] == "{":
+                  depth += 1
+              elif source[closing] == "}":
+                  depth -= 1
+              closing += 1
+          if depth:
+              raise SystemExit(f"Could not parse release block in {gradle}")
+
+          release_block = source[opening:closing - 1]
+          if "proguardFiles" not in release_block:
+              if gradle.suffix == ".kts":
+                  directive = '\\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+              else:
+                  directive = "\\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
+              source = source[:opening] + directive + source[opening:]
+              gradle.write_text(source)
+
+          print(f"Installed WorkManager/Room R8 keep rules via {gradle}")
+          PY
       - name: Add location permissions
         run: |
           python3 - <<'PY'

@@ -1076,15 +1076,15 @@ class _ChatPageState extends State<ChatPage> {
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر الرد: $e')));}
  }
  Future<void> _onCallAnswer(dynamic payload) async {
-  if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
+  if(payload?['senderId']?.toString()!=_peerId?.toString()||peer==null)return;
   final sdp=payload['sdp'];
   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));remoteDescriptionSet=true;
   for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
  }
  Future<void> _onRemoteIce(dynamic payload) async {
-  if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
+  if(payload?['senderId']?.toString()!=_peerId?.toString())return;
   final c=payload['candidate'];
-  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(remoteDescriptionSet)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
+  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(peer!=null&&remoteDescriptionSet)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
  }
  Future<void> _closeCall({bool notify=true}) async {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});

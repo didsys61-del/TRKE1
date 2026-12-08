@@ -264,6 +264,7 @@ class _StartupGateState extends State<StartupGate> {
               const Duration(seconds: 12),
             );
             Api.user = Map<String, dynamic>.from(me['user']);
+            await OneSignalService.setIdentity(Api.user!);
             destination = Api.user!['role'] == 'manager'
                 ? const ManagerPage()
                 : const DriverPage();
@@ -358,9 +359,9 @@ class _StartupGateState extends State<StartupGate> {
       final force = data['forceUpdate'] == true;
       await showDialog<void>(
         context: context,
-        barrierDismissible: !force,
+        barrierDismissible: !force && !_downloadingUpdate,
         builder: (dialogContext) => StatefulBuilder(
-          builder: (dialogContext, setDialogState) => AlertDialog(
+          builder: (dialogContext, setDialogState) => PopScope(canPop: !_downloadingUpdate && !force, child: AlertDialog(
             icon: const Icon(Icons.system_update_alt, size: 34),
             title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
             content: Column(
@@ -392,7 +393,7 @@ class _StartupGateState extends State<StartupGate> {
                 label: Text(_downloadingUpdate ? 'جارٍ التنزيل...' : 'تنزيل وتثبيت التحديث'),
               ),
             ],
-          ),
+          )),
         ),
       );
     } catch (error) {
@@ -426,7 +427,7 @@ class Api{
   final b=jsonDecode(r.body) as Map<String,dynamic>;if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب');return b;
  }
 }
-Future<void> logout(BuildContext c) async {Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
+Future<void> logout(BuildContext c) async {await OneSignalService.clearIdentity();Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
 Future<void> manageBiometrics(BuildContext c) async {
  try{
   if(!await localAuth.isDeviceSupported()||!await localAuth.canCheckBiometrics){if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('هذا الهاتف لا يوفر بصمة أو تعرفاً حيوياً متاحاً للتطبيق.')));return;}
@@ -442,7 +443,7 @@ class _LoginState extends State<LoginPage>{
  bool savedBiometric=false;
  @override void initState(){super.initState();secureStore.read(key:'trke1_session_token').then((v){if(mounted)setState(()=>savedBiometric=v!=null);});}
  final u=TextEditingController(),p=TextEditingController();bool busy=false,hide=true;String? error;
- Future<void> login()async{setState(()=>{busy=true,error=null});try{final d=await Api.call('POST','/auth/login',{'username':u.text.trim(),'password':p.text});Api.token=d['token'];Api.user=Map<String,dynamic>.from(d['user']);await secureStore.write(key:'trke1_session_token',value:Api.token);if(!mounted)return;
+ Future<void> login()async{setState(()=>{busy=true,error=null});try{final d=await Api.call('POST','/auth/login',{'username':u.text.trim(),'password':p.text});Api.token=d['token'];Api.user=Map<String,dynamic>.from(d['user']);await OneSignalService.setIdentity(Api.user!);await secureStore.write(key:'trke1_session_token',value:Api.token);if(!mounted)return;
  final enable=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('تفعيل الدخول بالبصمة أو الوجه؟'),content:const Text('يمكنك فتح TRKE1 لاحقاً ببصمة الإصبع أو التعرف على الوجه بدلاً من كتابة كلمة المرور. الميزة اختيارية ويمكن إيقافها من إعدادات الدخول.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('ليس الآن')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('تفعيل'))]));
  if(enable==true)await manageBiometrics(context);
  if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
@@ -454,7 +455,7 @@ class _LoginState extends State<LoginPage>{
  TextField(controller:u,textAlign:TextAlign.right,decoration:InputDecoration(labelText:'اسم المستخدم',prefixIcon:const Icon(Icons.person_outline),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
  const SizedBox(height:13),TextField(controller:p,obscureText:hide,textAlign:TextAlign.right,onSubmitted:(_)=>login(),decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>hide=!hide),icon:Icon(hide?Icons.visibility:Icons.visibility_off)),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
  if(error!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),const SizedBox(height:18),SizedBox(height:52,child:FilledButton(style:FilledButton.styleFrom(backgroundColor:orange,foregroundColor:navy),onPressed:busy?null:login,child:busy?const CircularProgressIndicator():const Text('تسجيل الدخول',style:TextStyle(fontWeight:FontWeight.bold,fontSize:16)))),
- if(savedBiometric)Padding(padding:const EdgeInsets.only(top:10),child:OutlinedButton.icon(onPressed:busy?null:()async{try{final ok=await localAuth.authenticate(localizedReason:'افتح حسابك في TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));if(!ok)return;final token=await secureStore.read(key:'trke1_session_token');if(token==null)return;Api.token=token;final me=await Api.call('GET','/me');Api.user=Map<String,dynamic>.from(me['user']);if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(_){if(mounted)setState(()=>error='تعذر الدخول بالبصمة، استخدم كلمة المرور.');}},icon:const Icon(Icons.fingerprint),label:const Text('الدخول بالبصمة أو الوجه')))
+ if(savedBiometric)Padding(padding:const EdgeInsets.only(top:10),child:OutlinedButton.icon(onPressed:busy?null:()async{try{final ok=await localAuth.authenticate(localizedReason:'افتح حسابك في TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));if(!ok)return;final token=await secureStore.read(key:'trke1_session_token');if(token==null)return;Api.token=token;final me=await Api.call('GET','/me');Api.user=Map<String,dynamic>.from(me['user']);await OneSignalService.setIdentity(Api.user!);if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(_){if(mounted)setState(()=>error='تعذر الدخول بالبصمة، استخدم كلمة المرور.');}},icon:const Icon(Icons.fingerprint),label:const Text('الدخول بالبصمة أو الوجه')))
  ])),const SizedBox(height:24),const Text('تتبّع • أدر • طوّر عملك',style:TextStyle(color:Colors.white70))
  ])))))));
 }
@@ -517,7 +518,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
  }
 
-  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي') ]));}
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage(),const AdminBroadcastPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي'),NavigationDestination(icon:Icon(Icons.campaign_outlined),label:'التنبيهات') ]));}
  Future<void> showDriverDetails(dynamic d,{dynamic location})async{
   final matches=locations.where((l)=>l['driver_id'].toString()==d['id'].toString()).toList();
   final found=location??(matches.isEmpty?null:matches.first);
@@ -856,6 +857,65 @@ class _AIManagerPageState extends State<AIManagerPage> {
    ...events.take(5).map((e)=>ListTile(dense:true,leading:const Icon(Icons.warning_amber,color:Colors.deepOrange),title:Text((e['full_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text('خارج النطاق • ${e['created_at']}',textAlign:TextAlign.right,style:const TextStyle(fontSize:10))))
   ])
  ]));
+}
+
+
+class AdminBroadcastPage extends StatefulWidget {
+ const AdminBroadcastPage({super.key});
+ @override State<AdminBroadcastPage> createState()=>_AdminBroadcastPageState();
+}
+class _AdminBroadcastPageState extends State<AdminBroadcastPage> {
+ final titleController=TextEditingController();
+ final bodyController=TextEditingController();
+ String kind='warning';
+ bool sending=false;
+ String? error;
+ String get defaultTitle=>kind=='weather'?'تنبيه جوي من الإدارة':kind=='notice'?'تنويه من الإدارة':'تحذير إداري مهم';
+ @override void dispose(){titleController.dispose();bodyController.dispose();super.dispose();}
+ Future<void> sendBroadcast()async{
+  final body=bodyController.text.trim();
+  final title=titleController.text.trim().isEmpty?defaultTitle:titleController.text.trim();
+  if(body.isEmpty){setState(()=>error='اكتب نص التنبيه قبل الإرسال.');return;}
+  final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+   title:const Text('تأكيد إرسال التنبيه'),
+   content:Text('سيتم إرسال «$title» إلى جميع السائقين النشطين الذين فعّلوا إشعارات TRKE1. هل تريد المتابعة؟',textAlign:TextAlign.right),
+   actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton.icon(onPressed:()=>Navigator.pop(ctx,true),icon:const Icon(Icons.send),label:const Text('إرسال للجميع'))]
+  ));
+  if(confirmed!=true||!mounted)return;
+  setState(()=>{sending=true,error=null});
+  try{
+   final result=await Api.call('POST','/admin/notifications',{'type':kind,'title':title,'body':body});
+   if(!mounted)return;
+   final recipients=result['recipients'];
+   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إرسال التنبيه إلى ${recipients??'المشتركين'} من السائقين')));
+   bodyController.clear();titleController.clear();
+  }catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}
+  finally{if(mounted)setState(()=>sending=false);}
+ }
+ @override Widget build(BuildContext context)=>Scaffold(
+  appBar:AppBar(title:const Text('تنبيهات الإدارة للسائقين')),
+  body:ListView(padding:const EdgeInsets.all(16),children:[
+   Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    const Row(children:[Icon(Icons.campaign,color:orange,size:28),SizedBox(width:8),Expanded(child:Text('رسالة جماعية إلى السائقين',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)))]),
+    const SizedBox(height:8),
+    const Text('أرسل تحذيراً عاجلاً أو تنويهاً إدارياً أو تنبيهاً عن الأمطار والضباب والرياح وحالة الطرق. لا تُرسل إلا المعلومات المؤكدة.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54,fontSize:12)),
+    const SizedBox(height:16),
+    DropdownButtonFormField<String>(value:kind,decoration:const InputDecoration(labelText:'نوع التنبيه',border:OutlineInputBorder()),items:const [
+     DropdownMenuItem(value:'warning',child:Text('تحذير عاجل')),
+     DropdownMenuItem(value:'notice',child:Text('تنويه إداري')),
+     DropdownMenuItem(value:'weather',child:Text('تنبيه الطقس والطرق'))
+    ],onChanged:sending?null:(v)=>setState(()=>kind=v??'warning')),
+    const SizedBox(height:12),
+    TextField(controller:titleController,maxLength:100,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'عنوان الإشعار (اختياري)',border:OutlineInputBorder())),
+    const SizedBox(height:8),
+    TextField(controller:bodyController,minLines:4,maxLines:7,maxLength:1500,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'نص التنبيه',hintText:'مثال: بسبب الأمطار يرجى تخفيف السرعة وترك مسافة أمان...',alignLabelWithHint:true,border:OutlineInputBorder())),
+    if(error!=null)Padding(padding:const EdgeInsets.only(bottom:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),
+    FilledButton.icon(onPressed:sending?null:sendBroadcast,icon:sending?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.notifications_active),label:Text(sending?'جارٍ إرسال الإشعار...':'إرسال إلى جميع السائقين'),style:FilledButton.styleFrom(backgroundColor:kind=='warning'?Colors.deepOrange:blue,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:14)))
+   ]))),
+   const SizedBox(height:10),
+   const ListTile(leading:Icon(Icons.info_outline,color:blue),title:Text('ملاحظة مهمة',textAlign:TextAlign.right),subtitle:Text('يصل الإشعار إلى أجهزة السائقين التي سمحت بإشعارات التطبيق. سيُحدّث التطبيق وسمّ دور المستخدم تلقائياً بعد تسجيل الدخول إلى النسخة الجديدة.',textAlign:TextAlign.right))
+  ])
+ );
 }
 
 class MessageContactsPage extends StatefulWidget {

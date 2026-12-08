@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Server } from "socket.io";
 import rateLimit from "express-rate-limit";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
 
@@ -16,11 +16,17 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CORS_ORIGIN || "*", methods: ["GET","POST"] } });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL?.includes("railway") ? { rejectUnauthorized: false } : undefined });
 const PORT = Number(process.env.PORT || 8080);
-const r2Configured = Boolean(process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY && process.env.R2_BUCKET && process.env.R2_PUBLIC_BASE_URL);
-const mediaStore = r2Configured ? new S3Client({
-  region: "auto",
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY }
+const mediaEndpoint = process.env.MEDIA_S3_ENDPOINT || (process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
+const mediaBucket = process.env.MEDIA_S3_BUCKET || process.env.R2_BUCKET || "";
+const mediaRegion = process.env.MEDIA_S3_REGION || "auto";
+const mediaAccessKey = process.env.MEDIA_S3_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || "";
+const mediaSecretKey = process.env.MEDIA_S3_SECRET_ACCESS_KEY || process.env.R2_SECRET_ACCESS_KEY || "";
+const mediaConfigured = Boolean(mediaEndpoint && mediaBucket && mediaAccessKey && mediaSecretKey);
+const mediaStore = mediaConfigured ? new S3Client({
+  region: mediaRegion,
+  endpoint: mediaEndpoint,
+  forcePathStyle: false,
+  credentials: { accessKeyId: mediaAccessKey, secretAccessKey: mediaSecretKey }
 }) : null;
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) console.warn("WARNING: JWT_SECRET is not configured");
@@ -340,10 +346,10 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
   res.json({date,driver:driver.rows[0],distanceKm:Number(km.toFixed(2)),points:rows.length,stopCount:stops,stopMinutes:Math.round(stopMs/60000),shiftMinutes:Math.round(shiftMs/60000),shiftCount:shifts.rowCount,firstLocationAt:rows[0]?.recorded_at||null,lastLocationAt:last?.recorded_at||null,lastLocation:last?{latitude:last.latitude,longitude:last.longitude}:null,shiftStart:firstStart,shiftEnd:lastEnd,stopDetection:"تقديري: توقف محسوب عند ثبات الموقع لمدة 5 دقائق على الأقل مع استمرار وصول GPS"});
 }));
 
- // Chat media: direct uploads to R2 using short-lived presigned URLs.
- // Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET and R2_PUBLIC_BASE_URL in Railway.
+ // Chat media: uploads use the Railway S3-compatible object bucket.
+ // Uploaded objects are private; the backend returns a time-limited signed read URL.
  app.post("/media/presign",auth,asyncRoute(async(req,res)=>{
-   if(!mediaStore) return res.status(503).json({error:"تخزين الصور والتسجيلات غير مهيأ بعد على الخادم"});
+   if(!mediaStore) return res.status(503).json({error:"تخزين الوسائط غير مهيأ على الخادم"});
    const {fileName,contentType,size}=req.body||{};
    const allowed=new Set(["image/jpeg","image/png","image/webp","audio/mp4","audio/aac","audio/mpeg","audio/ogg","audio/wav"]);
    const bytes=Number(size);
@@ -351,10 +357,11 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
      return res.status(400).json({error:"نوع الملف أو حجمه غير مسموح (الحد 15 ميغابايت)"});
    const ext=(String(fileName||"").split(".").pop()||"bin").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,8)||"bin";
    const key=`messages/${req.user.id}/${Date.now()}-${randomUUID()}.${ext}`;
-   const command=new PutObjectCommand({Bucket:process.env.R2_BUCKET,Key:key,ContentType:contentType});
-   const uploadUrl=await getSignedUrl(mediaStore,command,{expiresIn:300});
-   const publicUrl=process.env.R2_PUBLIC_BASE_URL.replace(/\/$/,"")+"/"+key.split("/").map(encodeURIComponent).join("/");
-   res.json({uploadUrl,publicUrl,key,expiresIn:300});
+   const putCommand=new PutObjectCommand({Bucket:mediaBucket,Key:key,ContentType:contentType});
+   const uploadUrl=await getSignedUrl(mediaStore,putCommand,{expiresIn:300});
+   const getCommand=new GetObjectCommand({Bucket:mediaBucket,Key:key});
+   const readUrl=await getSignedUrl(mediaStore,getCommand,{expiresIn:604800});
+   res.json({uploadUrl,publicUrl:readUrl,key,expiresIn:300,readUrlExpiresIn:604800});
  }));
  app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
    if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){

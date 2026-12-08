@@ -148,6 +148,10 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
   const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
   const restKey=process.env.ONESIGNAL_REST_API_KEY;
   if(!restKey) return res.status(503).json({error:"إرسال الإشعارات غير مفعّل على الخادم بعد. أضف مفتاح OneSignal REST API إلى متغيرات Railway باسم ONESIGNAL_REST_API_KEY."});
+  const audience=await pool.query("SELECT id FROM users WHERE role='driver' AND active=TRUE ORDER BY id");
+  const externalIds=audience.rows.map(row=>String(row.id));
+  if(!externalIds.length) return res.status(409).json({error:"لا يوجد سائقون نشطون لإرسال التنبيه إليهم."});
+  if(externalIds.length>20000) return res.status(413).json({error:"عدد السائقين النشطين يتجاوز الحد الأقصى للإرسال دفعة واحدة."});
   const heading=title || (type==="weather"?"تنبيه جوي من الإدارة":type==="notice"?"تنويه من الإدارة":"تحذير إداري مهم");
   const response=await fetch("https://api.onesignal.com/notifications",{
     method:"POST",
@@ -156,10 +160,9 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
       app_id:appId,
       headings:{ar:heading,en:heading},
       contents:{ar:body,en:body},
-      filters:[
-        {field:"tag",key:"trke1_role",relation:"=",value:"driver"},
-        {field:"tag",key:"trke1_active",relation:"=",value:"true"}
-      ],
+      include_aliases:{external_id:externalIds},
+      target_channel:"push",
+      idempotency_key:randomUUID(),
       priority:type==="warning"?10:8,
       ttl:86400,
       name:"TRKE1 admin "+type,

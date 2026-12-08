@@ -928,11 +928,28 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
   List<dynamic> contacts = [];
   bool loading = true;
   String? error;
+  Timer? refreshTimer;
+  io.Socket? inboxSocket;
 
   @override
   void initState() {
     super.initState();
     loadContacts();
+    refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) => loadContacts());
+    inboxSocket = io.io(apiBase, io.OptionBuilder()
+        .setTransports(['websocket'])
+        .setAuth({'token': Api.token})
+        .disableAutoConnect()
+        .build());
+    inboxSocket!.on('message:new', (_) => loadContacts());
+    inboxSocket!.connect();
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    inboxSocket?.dispose();
+    super.dispose();
   }
 
   Future<void> loadContacts() async {
@@ -994,6 +1011,8 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                         final id = contact['id'];
                         final name = (contact['full_name'] ?? 'موظف').toString();
                         final isManager = contact['role'] == 'manager';
+                        final unread = int.tryParse((contact['unread_count'] ?? 0).toString()) ?? 0;
+                        final preview = (contact['last_message'] ?? '').toString();
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor: isManager
@@ -1006,12 +1025,23 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                           ),
                           title: Text(name, textAlign: TextAlign.right),
                           subtitle: Text(
-                            isManager ? 'الإدارة' : 'موظف',
+                            unread > 0
+                                ? '$unread رسالة جديدة' + (preview.isNotEmpty ? ' • $preview' : '')
+                                : (preview.isNotEmpty ? preview : (isManager ? 'الإدارة' : 'موظف')),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.right,
                           ),
-                          trailing: const Icon(Icons.chat_bubble_outline),
-                          onTap: () {
-                            Navigator.push(
+                          trailing: unread > 0
+                              ? CircleAvatar(
+                                  radius: 13,
+                                  backgroundColor: Colors.deepOrange,
+                                  child: Text(unread > 99 ? '99+' : '$unread',
+                                      style: const TextStyle(color: Colors.white, fontSize: 10)),
+                                )
+                              : const Icon(Icons.chat_bubble_outline),
+                          onTap: () async {
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => ChatPage(
@@ -1020,6 +1050,7 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                                 ),
                               ),
                             );
+                            if (mounted) loadContacts();
                           },
                         );
                       },
@@ -1100,9 +1131,12 @@ class _ChatPageState extends State<ChatPage> {
   setState(()=>sending=true);
   try {
    final signed=await Api.call('POST','/media/presign',{'fileName':fileName,'contentType':contentType,'size':bytes.length});
-   final put=await http.put(Uri.parse(signed['uploadUrl']),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:90));
-   if(put.statusCode<200||put.statusCode>=300)throw Exception('تعذر رفع الملف إلى التخزين');
-   final body='media:'+jsonEncode({'kind':kind,'url':signed['publicUrl'],'name':fileName});
+   final uploadUrl=(signed['uploadUrl']??'').toString();
+   final readUrl=(signed['publicUrl']??'').toString();
+   if(uploadUrl.isEmpty||readUrl.isEmpty)throw Exception('لم يُصدر الخادم روابط تخزين صالحة للمرفق');
+   final put=await http.put(Uri.parse(uploadUrl),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:90));
+   if(put.statusCode<200||put.statusCode>=300)throw Exception('فشل رفع الملف إلى التخزين (HTTP ${put.statusCode})');
+   final body='media:'+jsonEncode({'kind':kind,'url':readUrl,'name':fileName});
    await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});
    await load();
   } catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
@@ -1127,7 +1161,7 @@ class _ChatPageState extends State<ChatPage> {
     final bytes=await file.readAsBytes();
     await _uploadMedia(bytes,'voice-${DateTime.now().millisecondsSinceEpoch}.m4a','audio/mp4','audio');
    }else{
-    if(!await recorder.hasPermission())throw Exception('يرجى السماح باستخدام الميكروفون');
+    if(!await recorder.hasPermission())throw Exception('يرجى السماح لتطبيق TRKE1 باستخدام الميكروفون من إعدادات الهاتف');
     final dir=await getTemporaryDirectory();
     final path='${dir.path}/trke1-${DateTime.now().millisecondsSinceEpoch}.m4a';
     await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc,bitRate:64000,sampleRate:24000),path:path);
@@ -1153,6 +1187,7 @@ class _ChatPageState extends State<ChatPage> {
   final cfg=await _iceConfig();
   peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
+  await Helper.setSpeakerphoneOn(true);
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
   peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
   peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateFailed)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إنشاء الاتصال. تحقق من خدمة الاتصال والشبكة.')));};
@@ -1170,7 +1205,14 @@ class _ChatPageState extends State<ChatPage> {
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
  }
  void _onIncomingOffer(dynamic payload) {
-  if(!mounted||payload?['senderId']?.toString()!=_peerId?.toString()||callBusy)return;
+  if(!mounted||callBusy)return;
+  final senderId=payload?['senderId'];
+  if(senderId==null)return;
+  if(widget.otherId!=null && senderId.toString()!=widget.otherId.toString())return;
+  if(widget.otherId==null){
+   if(isManager)return;
+   callRecipientId=senderId;
+  }
   setState(()=>incomingCall=payload);
   showDialog(context:context,builder:(_)=>AlertDialog(title:Text('مكالمة واردة من ${widget.otherName}'),content:const Text('هل تريد الرد على المكالمة الصوتية؟'),actions:[TextButton(onPressed:(){Navigator.pop(context);socket?.emit('call:end',{'recipientId':_peerId});setState(()=>incomingCall=null);},child:const Text('رفض')),FilledButton(onPressed:(){Navigator.pop(context);_acceptCall(payload);},child:const Text('رد'))]));
  }

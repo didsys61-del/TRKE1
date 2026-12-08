@@ -165,6 +165,9 @@ Future<void> main() async {
   }catch(_){Api.token=null;}
  }
  runApp(TRKE1App(home:Api.user==null?const LoginPage():Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));
+ WidgetsBinding.instance.addPostFrameCallback((_) {
+  OneSignalService.requestPermission();
+ });
 }
 class TRKE1App extends StatelessWidget{
  const TRKE1App({super.key,required this.home});final Widget home;

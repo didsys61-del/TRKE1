@@ -90,10 +90,10 @@ jobs:
           rules_path.write_text(rules)
 
           source = gradle.read_text()
-          build_types = re.search(r"\\bbuildTypes\\s*\\{", source)
+          build_types = re.search(r"\bbuildTypes\s*\{", source)
           if not build_types:
               raise SystemExit(f"Could not find buildTypes block in {gradle}")
-          release = re.search(r"\\brelease\\s*\\{", source[build_types.end():])
+          release = re.search(r"\brelease\s*\{", source[build_types.end():])
           if not release:
               raise SystemExit(f"Could not find release build type in {gradle}")
           opening = build_types.end() + release.end()
@@ -111,9 +111,9 @@ jobs:
           release_block = source[opening:closing - 1]
           if "proguardFiles" not in release_block:
               if gradle.suffix == ".kts":
-                  directive = '\\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                  directive = '\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
               else:
-                  directive = "\\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
+                  directive = "\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
               source = source[:opening] + directive + source[opening:]
               gradle.write_text(source)
 

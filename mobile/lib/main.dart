@@ -944,7 +944,7 @@ class _ChatPageState extends State<ChatPage> {
    if(!mounted)return;
    final rows=List<dynamic>.from(r['messages']??[]);
    setState(()=>{messages=rows,error=null});
-   if(isManager&&widget.otherId!=null) {
+   if(widget.otherId!=null) {
     await Api.call('PATCH','/messages/read',{'senderId':widget.otherId});
    } else if(!isManager) {
     await Api.call('PATCH','/messages/read',{});

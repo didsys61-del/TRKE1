@@ -419,7 +419,10 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
      return res.json({...result,turnConfigured:true});
    }
    const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
-   const iceServers=[{urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]}];
+   const iceServers=[
+     {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
+     {urls:["stun:stun.l.google.com:19302"]}
+   ];
    if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
      iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
    res.json({iceServers,turnConfigured:iceServers.length>1});
@@ -462,9 +465,16 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
 app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
   const q=await pool.query(
     req.user.role==="manager"
-      ? "SELECT id,full_name,role FROM users WHERE role='driver' AND active=TRUE ORDER BY full_name"
-      : "SELECT id,full_name,role FROM users WHERE active=TRUE AND id<>$1 AND role IN ('manager','driver') ORDER BY CASE WHEN role='manager' THEN 0 ELSE 1 END,full_name",
-    req.user.role==="manager" ? [] : [req.user.id]
+      ? `SELECT u.id,u.full_name,u.role,
+          (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
+          (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
+         FROM users u WHERE u.role='driver' AND u.active=TRUE ORDER BY u.full_name`
+      : `SELECT u.id,u.full_name,u.role,
+          (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
+          (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
+         FROM users u WHERE u.active=TRUE AND u.id<>$1 AND u.role IN ('manager','driver')
+         ORDER BY CASE WHEN u.role='manager' THEN 0 ELSE 1 END,u.full_name`,
+    [req.user.id]
   );
   res.json({contacts:q.rows});
 }));

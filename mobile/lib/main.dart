@@ -243,6 +243,7 @@ Future<void> main() async {
    await OneSignalService.requestPermission();
   }));
  });
+}
 class TRKE1App extends StatelessWidget{
  const TRKE1App({super.key,required this.home});final Widget home;
  @override Widget build(BuildContext c)=>ValueListenableBuilder<ThemeMode>(valueListenable:appThemeMode,builder:(context,mode,_)=>ValueListenableBuilder<Locale>(valueListenable:appLocale,builder:(context,locale,_)=>MaterialApp(title:'TRKE1',locale:locale,debugShowCheckedModeBanner:false,themeMode:mode,theme:ThemeData(useMaterial3:true,scaffoldBackgroundColor:pale,colorScheme:ColorScheme.fromSeed(seedColor:blue),appBarTheme:const AppBarTheme(backgroundColor:navy,foregroundColor:Colors.white)),darkTheme:ThemeData(useMaterial3:true,brightness:Brightness.dark,colorScheme:ColorScheme.fromSeed(seedColor:blue,brightness:Brightness.dark),appBarTheme:const AppBarTheme(backgroundColor:Color(0xff071b3b),foregroundColor:Colors.white)),builder:(context,child)=>MediaQuery(data:MediaQuery.of(context).copyWith(alwaysUse24HourFormat:false),child:Directionality(textDirection:locale.languageCode=='ar'?TextDirection.rtl:TextDirection.ltr,child:child??const SizedBox())),home:home)));

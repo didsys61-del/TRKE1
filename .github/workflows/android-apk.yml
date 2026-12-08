@@ -119,6 +119,7 @@ jobs:
 
           print(f"Installed WorkManager/Room R8 keep rules via {gradle}")
           print("OneSignal 5.6.5 startup compatibility rules are ready for the release build.")
+          print("Building TRKE1 version 1.7.10+30.")
           PY
       - name: Add location permissions
         run: |

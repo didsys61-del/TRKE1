@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 /// OneSignal integration for TRKE1.
-/// onesignal:managed v1
 class OneSignalService {
   OneSignalService._();
 
@@ -13,23 +12,24 @@ class OneSignalService {
   static Future<void> initialize() async {
     if (_initialized) return;
 
-    OneSignal.initialize(_appId);
-    _initialized = true;
+    try {
+      OneSignal.initialize(_appId);
+      _initialized = true;
 
-    if (kDebugMode) {
-      _observePushSubscription();
+      if (kDebugMode) {
+        _observePushSubscription();
+      }
+    } catch (error, stackTrace) {
+      // Push setup must never prevent the core tracking app from opening.
+      debugPrint('OneSignal initialization failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
     }
-
-    // The operating system displays its permission prompt only when needed.
-    await OneSignal.Notifications.requestPermission(false);
   }
 
   static void _observePushSubscription() {
     OneSignal.User.pushSubscription.addObserver((state) {
       _logSubscriptionId(state.current.id);
     });
-
-    // Read immediately as well, in case registration completed before observer setup.
     _logSubscriptionId(OneSignal.User.pushSubscription.id);
   }
 
@@ -46,15 +46,29 @@ class OneSignalService {
     debugPrint('OneSignal push subscription registered: $subscriptionId');
   }
 
-  static Future<bool> requestPermission() {
-    return OneSignal.Notifications.requestPermission(false);
+  static Future<bool> requestPermission() async {
+    try {
+      return await OneSignal.Notifications.requestPermission(false);
+    } catch (error, stackTrace) {
+      debugPrint('OneSignal permission request failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    }
   }
 
   static void optIn() {
-    OneSignal.User.pushSubscription.optIn();
+    try {
+      OneSignal.User.pushSubscription.optIn();
+    } catch (error) {
+      debugPrint('OneSignal opt-in failed: $error');
+    }
   }
 
   static void optOut() {
-    OneSignal.User.pushSubscription.optOut();
+    try {
+      OneSignal.User.pushSubscription.optOut();
+    } catch (error) {
+      debugPrint('OneSignal opt-out failed: $error');
+    }
   }
 }

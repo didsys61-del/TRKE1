@@ -798,6 +798,116 @@ class _AIManagerPageState extends State<AIManagerPage> {
  ]));
 }
 
+class MessageContactsPage extends StatefulWidget {
+  const MessageContactsPage({super.key});
+  @override
+  State<MessageContactsPage> createState() => _MessageContactsPageState();
+}
+
+class _MessageContactsPageState extends State<MessageContactsPage> {
+  List<dynamic> contacts = [];
+  bool loading = true;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    loadContacts();
+  }
+
+  Future<void> loadContacts() async {
+    try {
+      final result = await Api.call('GET', '/messages/contacts');
+      if (!mounted) return;
+      setState(() {
+        contacts = List<dynamic>.from(result['contacts'] ?? []);
+        error = null;
+        loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        error = e.toString().replaceFirst('Exception: ', '');
+        loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('محادثات الموظفين'),
+        actions: [
+          IconButton(
+            tooltip: 'تحديث القائمة',
+            onPressed: loadContacts,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: loadContacts,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                )
+              : contacts.isEmpty
+                  ? const Center(child: Text('لا يوجد موظفون متاحون للمراسلة حالياً'))
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: contacts.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final contact = contacts[index] as Map<String, dynamic>;
+                        final id = contact['id'];
+                        final name = (contact['full_name'] ?? 'موظف').toString();
+                        final isManager = contact['role'] == 'manager';
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: isManager
+                                ? orange.withOpacity(.18)
+                                : blue.withOpacity(.12),
+                            child: Icon(
+                              isManager ? Icons.admin_panel_settings : Icons.delivery_dining,
+                              color: isManager ? orange : blue,
+                            ),
+                          ),
+                          title: Text(name, textAlign: TextAlign.right),
+                          subtitle: Text(
+                            isManager ? 'الإدارة' : 'موظف',
+                            textAlign: TextAlign.right,
+                          ),
+                          trailing: const Icon(Icons.chat_bubble_outline),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChatPage(
+                                  otherId: id,
+                                  otherName: name,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+    );
+  }
+}
+
 class ChatPage extends StatefulWidget {
  const ChatPage({super.key,this.otherId,required this.otherName});
  final dynamic otherId;
@@ -980,7 +1090,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  String shiftCountdown(DateTime start){final diff=start.difference(now);if(diff.isNegative)return 'موعد البداية';if(diff.inHours<24)return durationText(diff);return 'موعد الدوام: '+DateFormatHelper.dateTime(start);}
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);sub?.cancel();gpsStatusSub?.cancel();heartbeat?.cancel();shiftTimer?.cancel();clock?.cancel();driverSocket?.dispose();bikeWheelController.dispose();super.dispose();}
  Widget _islandButton(String key,IconData icon,String label){final selected=islandFocus==key;return InkWell(borderRadius:BorderRadius.circular(12),onTap:()=>setState(()=>{islandFocus=key,islandExpanded=true}),child:Padding(padding:const EdgeInsets.symmetric(vertical:7,horizontal:3),child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(icon,color:selected?orange:Colors.white,size:21),const SizedBox(height:4),Text(label,maxLines:1,style:TextStyle(color:Colors.white,fontSize:10,fontWeight:selected?FontWeight.bold:FontWeight.normal))])));}
- @override Widget build(BuildContext c){final dark=Theme.of(c).brightness==Brightness.dark;final cardColor=dark?const Color(0xff1e293b):Colors.white;final primaryText=dark?const Color(0xffe2e8f0):navy;final secondaryText=dark?const Color(0xffcbd5e1):Colors.black54;final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[IconButton(tooltip:'محادثة مع الإدارة',onPressed:()async{setState(()=>unreadMessages=0);await Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة')));await refreshUnreadMessages();},icon:Stack(clipBehavior:Clip.none,children:[const Icon(Icons.chat_bubble_outline),if(unreadMessages>0)Positioned(top:-7,right:-9,child:Container(padding:const EdgeInsets.symmetric(horizontal:5,vertical:2),decoration:const BoxDecoration(color:Colors.red,shape:BoxShape.circle),constraints:const BoxConstraints(minWidth:18,minHeight:18),child:Text(unreadMessages>99?'99+':'$unreadMessages',style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))))])),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v){if(v=='sound')openSoundSettings();else if(v=='language')toggleAppLanguage();else if(v=='theme')toggleAppTheme();else if(v=='bio')manageBiometrics(context);else if(v=='logout'){if(tracking){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الدوام. أنهِ الدوام أولاً.')));}else logout(context);}},itemBuilder:(_)=>[PopupMenuItem(value:'sound',child:ListTile(dense:true,leading:Icon(alertSoundEnabled?Icons.notifications_active:Icons.notifications_off),title:Text(alertSoundEnabled?'كتم صوت التنبيهات':'تشغيل صوت التنبيهات'))),const PopupMenuItem(value:'language',child:ListTile(dense:true,leading:Icon(Icons.language),title:Text('تغيير اللغة'))),PopupMenuItem(value:'theme',child:ListTile(dense:true,leading:Icon(Icons.dark_mode),title:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي'))),const PopupMenuItem(value:'bio',child:ListTile(dense:true,leading:Icon(Icons.fingerprint),title:Text('البصمة والوجه'))),const PopupMenuItem(value:'logout',child:ListTile(dense:true,leading:Icon(Icons.logout),title:Text('تسجيل الخروج')))])]),body:ListView(padding:const EdgeInsets.all(14),children:[
+ @override Widget build(BuildContext c){final dark=Theme.of(c).brightness==Brightness.dark;final cardColor=dark?const Color(0xff1e293b):Colors.white;final primaryText=dark?const Color(0xffe2e8f0):navy;final secondaryText=dark?const Color(0xffcbd5e1):Colors.black54;final elapsed=shiftStart==null?Duration.zero:(now.isAfter(shiftStart!)?now.difference(shiftStart!):Duration.zero);final remaining=shiftEnd==null?Duration.zero:(shiftEnd!.isAfter(now)?shiftEnd!.difference(now):Duration.zero);final totalShift=shiftStart!=null&&shiftEnd!=null?shiftEnd!.difference(shiftStart!):Duration.zero;final progress=totalShift.inSeconds<=0?0.0:(elapsed.inSeconds/totalShift.inSeconds).clamp(0.0,1.0).toDouble();final center=current==null?const LatLng(33.3152,44.3661):LatLng(current!.latitude,current!.longitude);return Scaffold(appBar:AppBar(title:const Text('لوحة السائق'),actions:[IconButton(tooltip:'محادثات الموظفين',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const MessageContactsPage())),icon:const Icon(Icons.people_outline)),IconButton(tooltip:'محادثة مع الإدارة',onPressed:()async{setState(()=>unreadMessages=0);await Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة')));await refreshUnreadMessages();},icon:Stack(clipBehavior:Clip.none,children:[const Icon(Icons.chat_bubble_outline),if(unreadMessages>0)Positioned(top:-7,right:-9,child:Container(padding:const EdgeInsets.symmetric(horizontal:5,vertical:2),decoration:const BoxDecoration(color:Colors.red,shape:BoxShape.circle),constraints:const BoxConstraints(minWidth:18,minHeight:18),child:Text(unreadMessages>99?'99+':'$unreadMessages',style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))))])),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v){if(v=='sound')openSoundSettings();else if(v=='language')toggleAppLanguage();else if(v=='theme')toggleAppTheme();else if(v=='bio')manageBiometrics(context);else if(v=='logout'){if(tracking){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الدوام. أنهِ الدوام أولاً.')));}else logout(context);}},itemBuilder:(_)=>[PopupMenuItem(value:'sound',child:ListTile(dense:true,leading:Icon(alertSoundEnabled?Icons.notifications_active:Icons.notifications_off),title:Text(alertSoundEnabled?'كتم صوت التنبيهات':'تشغيل صوت التنبيهات'))),const PopupMenuItem(value:'language',child:ListTile(dense:true,leading:Icon(Icons.language),title:Text('تغيير اللغة'))),PopupMenuItem(value:'theme',child:ListTile(dense:true,leading:Icon(Icons.dark_mode),title:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي'))),const PopupMenuItem(value:'bio',child:ListTile(dense:true,leading:Icon(Icons.fingerprint),title:Text('البصمة والوجه'))),const PopupMenuItem(value:'logout',child:ListTile(dense:true,leading:Icon(Icons.logout),title:Text('تسجيل الخروج')))])]),body:ListView(padding:const EdgeInsets.all(14),children:[
  AnimatedContainer(duration:const Duration(milliseconds:280),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:dark?const Color(0xff172b46):navy,borderRadius:BorderRadius.circular(22),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.12),blurRadius:16,offset:const Offset(0,5))]),child:Column(children:[
   Row(children:[
    Expanded(child:_islandButton('gps',Icons.gps_fixed,'GPS')),

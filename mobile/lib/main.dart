@@ -936,7 +936,7 @@ class _ChatPageState extends State<ChatPage> {
  final List<RTCIceCandidate> pendingRemoteCandidates=[];
  dynamic callRecipientId;
  dynamic get _peerId=>widget.otherId??callRecipientId;
- bool loading=false,sending=false,otherTyping=false,recording=false,callBusy=false;
+ bool loading=false,sending=false,otherTyping=false,recording=false,callBusy=false,remoteDescriptionSet=false,callDialogOpen=false;
  String? error;
  Timer? typingTimer;
  dynamic incomingCall;

@@ -33,6 +33,59 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android .
+      - name: Configure persistent Android release signing when credentials are available
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          required = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "ANDROID_STORE_PASSWORD"]
+          if not all(os.environ.get(name) for name in required):
+              print("WARNING: Android signing secrets are incomplete; this APK will use the temporary CI debug certificate and cannot update an existing differently-signed installation.")
+              raise SystemExit(0)
+          Path("android/app/trke1-release.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"], validate=True))
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Generated Android Gradle file not found")
+          source = gradle.read_text()
+          if gradle.suffix == ".kts":
+              signing = """signingConfigs {
+                  create("trke1Release") {
+                      keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                      storeFile = file("trke1-release.jks")
+                      storePassword = System.getenv("ANDROID_STORE_PASSWORD")
+                  }
+              }
+              """
+              if "create(\"trke1Release\")" not in source:
+                  source = source.replace("    buildTypes {", "    " + signing + "\\n    buildTypes {", 1)
+              source = source.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("trke1Release")')
+              if 'signingConfig = signingConfigs.getByName("trke1Release")' not in source:
+                  source = source.replace('    release {', '    release {\\n            signingConfig = signingConfigs.getByName("trke1Release")', 1)
+          else:
+              signing = """signingConfigs {
+                  trke1Release {
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                      storeFile file("trke1-release.jks")
+                      storePassword System.getenv("ANDROID_STORE_PASSWORD")
+                  }
+              }
+              """
+              if "trke1Release {" not in source:
+                  source = source.replace("    buildTypes {", "    " + signing + "\\n    buildTypes {", 1)
+              source = source.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.trke1Release")
+              if "signingConfig signingConfigs.trke1Release" not in source:
+                  source = source.replace("    release {", "    release {\\n            signingConfig signingConfigs.trke1Release", 1)
+          gradle.write_text(source)
+          print("Configured persistent TRKE1 release signing.")
+          PY
       - name: Enable Android core library desugaring
         run: |
           python3 - <<'PY'

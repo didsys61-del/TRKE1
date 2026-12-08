@@ -107,6 +107,32 @@ jobs:
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Align flutter_webrtc Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = list(Path.home().glob(".pub-cache/hosted/pub.dev/flutter_webrtc-*/android/build.gradle")) + list(Path.home().glob(".pub-cache/hosted/pub.dev/flutter_webrtc-*/android/build.gradle.kts"))
+          if not files:
+              raise SystemExit("flutter_webrtc Android Gradle file was not found in the Pub cache")
+          for p in files:
+              s = p.read_text()
+              patterns = [
+                  (r"compileSdkVersion\\s+\\d+", "compileSdkVersion 35"),
+                  (r"compileSdk\\s*=\\s*\\d+", "compileSdk = 35"),
+                  (r"compileSdk\\s+\\d+", "compileSdk 35"),
+              ]
+              changed = False
+              for pattern, replacement in patterns:
+                  s, n = re.subn(pattern, replacement, s, count=1)
+                  if n:
+                      changed = True
+                      break
+              if not changed:
+                  raise SystemExit(f"Could not identify compileSdk declaration in {p}")
+              p.write_text(s)
+              print(f"Set flutter_webrtc compile SDK to 35 in {p}")
+          PY
       - name: Build release APK
         env:
           API_URL: https://trke1-backend-production.up.railway.app

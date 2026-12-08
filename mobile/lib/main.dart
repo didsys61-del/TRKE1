@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
@@ -1046,7 +1047,7 @@ class _ChatPageState extends State<ChatPage> {
    final offer=await peer!.createOffer();
    await peer!.setLocalDescription(offer);
    socket?.emit('call:offer',{'recipientId':widget.otherId,'sdp':offer.toMap()});
-   if(mounted)showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('اتصال بـ ${widget.otherName}'),content:const Text('جارٍ الاتصال...'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء'))]));
+   if(mounted){callDialogOpen=true;showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('اتصال بـ ${widget.otherName}'),content:const Text('جارٍ الاتصال...'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء'))]));}
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
  }
  void _onIncomingOffer(dynamic payload) {
@@ -1064,7 +1065,7 @@ class _ChatPageState extends State<ChatPage> {
    await peer!.setLocalDescription(answer);
    socket?.emit('call:answer',{'recipientId':widget.otherId,'sdp':answer.toMap()});
    setState(()=>incomingCall=null);
-   if(mounted)showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('مكالمة مع ${widget.otherName}'),content:const Text('المكالمة الصوتية نشطة'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء المكالمة'))]));
+   if(mounted){callDialogOpen=true;showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('مكالمة مع ${widget.otherName}'),content:const Text('المكالمة الصوتية نشطة'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء المكالمة'))]));}
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر الرد: $e')));}
  }
  Future<void> _onCallAnswer(dynamic payload) async {
@@ -1081,7 +1082,7 @@ class _ChatPageState extends State<ChatPage> {
   if(notify&&widget.otherId!=null)socket?.emit('call:end',{'recipientId':widget.otherId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
   localStream=null;peer=null;
-  if(mounted){setState(()=>callBusy=false);final nav=Navigator.of(context);if(nav.canPop())nav.pop();}
+  if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
  }
  @override Widget build(BuildContext context) {
   final myId=Api.user?['id'];

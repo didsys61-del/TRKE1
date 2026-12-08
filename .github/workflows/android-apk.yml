@@ -111,8 +111,12 @@ jobs:
         run: flutter pub get
       - name: Inspect resolved Flutter dependencies
         run: |
-          flutter pub deps --style=compact
-          flutter analyze --no-pub || true
+          mkdir -p build/diagnostics
+          flutter pub deps --style=compact | tee build/diagnostics/flutter-dependencies.txt
+          flutter pub deps --json > build/diagnostics/flutter-dependencies.json
+          flutter analyze --no-pub > build/diagnostics/flutter-analyze.txt 2>&1 || true
+          cp pubspec.lock build/diagnostics/pubspec.lock
+
       - name: Align flutter_webrtc Android compile SDK
         run: |
           python3 - <<'PY'
@@ -139,15 +143,26 @@ jobs:
               p.write_text(s)
               print(f"Set flutter_webrtc compile SDK to 35 in {p}")
           PY
+      - name: Inspect AndroidX WorkManager and merged manifest
+        run: |
+          set +e
+          cd android
+          ./gradlew :app:dependencyInsight --dependency work-runtime --configuration releaseRuntimeClasspath --console=plain 2>&1 | tee ../build/diagnostics/workmanager-dependency.txt
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > ../build/diagnostics/android-release-dependencies.txt 2>&1
+          ./gradlew :app:processReleaseMainManifest --console=plain
+          find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml -type f -exec cp {} ../build/diagnostics/merged-AndroidManifest.xml \;
+          exit 0
       - name: Build release APK
         env:
           API_URL: https://trke1-backend-production.up.railway.app
         run: flutter build apk --release --dart-define=API_URL=${API_URL}
-      - name: Report AndroidX WorkManager dependency
+      - name: Upload build diagnostics
         if: always()
-        run: |
-          cd android
-          ./gradlew :app:dependencyInsight --dependency work-runtime --configuration releaseRuntimeClasspath || true
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRKE1-build-diagnostics
+          path: mobile/build/diagnostics/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: TRKE1-android-apk

@@ -357,8 +357,18 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    res.json({uploadUrl,publicUrl,key,expiresIn:300});
  }));
  app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
+   if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
+     const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
+       method:"POST",
+       headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
+       body:JSON.stringify({ttl:86400})
+     });
+     if(!response.ok) throw new Error("تعذر إصدار بيانات TURN من Cloudflare");
+     const result=await response.json();
+     return res.json({...result,turnConfigured:true});
+   }
    const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
-   const iceServers=[{urls:["stun:stun.l.google.com:19302","stun:stun1.l.google.com:19302"]}];
+   const iceServers=[{urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]}];
    if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
      iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
    res.json({iceServers,turnConfigured:iceServers.length>1});

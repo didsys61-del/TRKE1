@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
@@ -43,6 +44,7 @@ Future<void> configureBackgroundTracking() async {
 @pragma('vm:entry-point')
 Future<bool> backgroundTrackingIosBackground(ServiceInstance service) async {
  WidgetsFlutterBinding.ensureInitialized();
+ await OneSignalService.initialize();
  ui.DartPluginRegistrant.ensureInitialized();
  return true;
 }

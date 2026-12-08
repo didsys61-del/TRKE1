@@ -340,8 +340,9 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   if(!recipientId) return res.status(404).json({error:"لم يتم العثور على حساب الإدارة"});
   const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
   if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
-  if(req.user.role==="driver" && recipient.rows[0].role!=="manager") return res.status(403).json({error:"يمكن للسائق مراسلة الإدارة فقط"});
-  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"اختر حساب سائق للمراسلة"});
+  if(String(recipientId)===String(req.user.id)) return res.status(400).json({error:"لا يمكنك مراسلة حسابك"});
+  if(!["manager","driver"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
+  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
   res.status(201).json({message:q.rows[0]});
@@ -350,10 +351,27 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
   const otherId=req.query.with;
   let sql="SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE (m.sender_id=$1 OR m.recipient_id=$1)";
   const params=[req.user.id];
-  if(otherId && req.user.role==="manager") { params.push(otherId); sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))"; }
+  if(otherId) {
+    const other=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[otherId]);
+    if(!other.rowCount || String(otherId)===String(req.user.id)) return res.status(404).json({error:"المحادثة غير موجودة"});
+    if(req.user.role==="manager" && other.rows[0].role!=="driver") return res.status(403).json({error:"لا يمكن فتح هذه المحادثة"});
+    params.push(otherId);
+    sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))";
+  } else if(req.user.role==="driver") {
+    sql+=" AND ((m.sender_id=$1 AND r.role='manager') OR (m.recipient_id=$1 AND s.role='manager'))";
+  }
   sql+=" ORDER BY m.created_at ASC LIMIT 200";
   const q=await pool.query(sql,params);
   res.json({messages:q.rows});
+}));
+app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
+  const q=await pool.query(
+    req.user.role==="manager"
+      ? "SELECT id,full_name,role FROM users WHERE role='driver' AND active=TRUE ORDER BY full_name"
+      : "SELECT id,full_name,role FROM users WHERE active=TRUE AND id<>$1 AND role IN ('manager','driver') ORDER BY CASE WHEN role='manager' THEN 0 ELSE 1 END,full_name",
+    req.user.role==="manager" ? [] : [req.user.id]
+  );
+  res.json({contacts:q.rows});
 }));
 app.patch("/messages/read",auth,asyncRoute(async(req,res)=>{
   const senderId=req.body?.senderId;

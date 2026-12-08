@@ -18,6 +18,8 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
+const String trke1Version = '1.7.8';
+const int trke1BuildNumber = 28;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -239,24 +241,21 @@ class _StartupGateState extends State<StartupGate> {
         final bioEnabled =
             await secureStore.read(key: 'trke1_biometric_enabled') == 'true';
         if (saved != null && saved.isNotEmpty) {
-          Api.token = saved;
-          final allowed = !bioEnabled ||
-              await localAuth.authenticate(
-                localizedReason: 'افتح حسابك في TRKE1',
-                options: const AuthenticationOptions(
-                  biometricOnly: true,
-                  stickyAuth: true,
-                ),
-              );
-          if (allowed) {
-            final me = await Api.call('GET', '/me');
+          // Avoid invoking the native biometric activity during cold start.
+          // When biometrics are enabled, keep the user on LoginPage where the
+          // explicit biometric button can be used; this avoids device-specific
+          // native startup failures on some Android builds.
+          if (bioEnabled) {
+            destination = const LoginPage();
+          } else {
+            Api.token = saved;
+            final me = await Api.call('GET', '/me').timeout(
+              const Duration(seconds: 12),
+            );
             Api.user = Map<String, dynamic>.from(me['user']);
             destination = Api.user!['role'] == 'manager'
                 ? const ManagerPage()
                 : const DriverPage();
-          } else {
-            Api.token = null;
-            Api.user = null;
           }
         }
       } catch (error, stackTrace) {
@@ -271,10 +270,74 @@ class _StartupGateState extends State<StartupGate> {
     }
 
     if (!mounted) return;
+    if (!mounted) return;
     setState(() {
       _destination = destination;
       _loading = false;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_checkForUpdate());
+    });
+  }
+
+  Future<void> _checkForUpdate() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$apiBase/app/version'),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200 || !mounted) return;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final remoteVersion = (data['version'] ?? '').toString();
+      final remoteBuild = int.tryParse((data['buildNumber'] ?? '0').toString()) ?? 0;
+      final downloadUrl = (data['downloadUrl'] ?? '').toString();
+      if (remoteVersion.isEmpty || downloadUrl.isEmpty) return;
+      int compareVersion(String a, String b) {
+        final aa = a.split('.').map((v) => int.tryParse(v) ?? 0).toList();
+        final bb = b.split('.').map((v) => int.tryParse(v) ?? 0).toList();
+        for (var i = 0; i < 3; i++) {
+          final av = i < aa.length ? aa[i] : 0;
+          final bv = i < bb.length ? bb[i] : 0;
+          if (av != bv) return av.compareTo(bv);
+        }
+        return 0;
+      }
+      final newer = compareVersion(remoteVersion, trke1Version) > 0 ||
+          (remoteVersion == trke1Version && remoteBuild > trke1BuildNumber);
+      if (!newer || !mounted) return;
+      final force = data['forceUpdate'] == true;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !force,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
+          content: Text(
+            'الإصدار الحالي: $trke1Version\\n'
+            'الإصدار الجديد: $remoteVersion\\n'
+            '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
+            textAlign: TextAlign.right,
+          ),
+          actions: [
+            if (!force)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('لاحقاً'),
+              ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                launchUrl(
+                  Uri.parse(downloadUrl),
+                  mode: LaunchMode.externalApplication,
+                );
+              },
+              child: const Text('التحديث الآن'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      debugPrint('TRKE1 update check skipped: $error');
+    }
   }
 
   @override

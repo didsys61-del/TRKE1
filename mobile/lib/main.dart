@@ -1042,7 +1042,7 @@ class _ChatPageState extends State<ChatPage> {
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
   peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
-  peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateConnected)setState(()=>callBusy=false);};
+  peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateFailed)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إنشاء الاتصال. تحقق من خدمة الاتصال والشبكة.')));};
  }
  Future<void> _startCall() async {
   if(_peerId==null||callBusy)return;

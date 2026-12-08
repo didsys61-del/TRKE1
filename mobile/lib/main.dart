@@ -44,7 +44,6 @@ Future<void> configureBackgroundTracking() async {
 @pragma('vm:entry-point')
 Future<bool> backgroundTrackingIosBackground(ServiceInstance service) async {
  WidgetsFlutterBinding.ensureInitialized();
- await OneSignalService.initialize();
  ui.DartPluginRegistrant.ensureInitialized();
  return true;
 }
@@ -144,6 +143,7 @@ Future<void> playDriverAlertSound()async{try{final p=await SharedPreferences.get
 final localAuth=LocalAuthentication();
 Future<void> main() async {
  WidgetsFlutterBinding.ensureInitialized();
+ await OneSignalService.initialize();
  const channel=AndroidNotificationChannel(bgChannelId,'تتبع TRKE1',description:'إشعار دائم أثناء دوام السائق',importance:Importance.low);
  const alertChannel=AndroidNotificationChannel('trke1_alerts','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
  final androidNotifications=bgNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();

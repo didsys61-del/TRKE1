@@ -130,11 +130,11 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.9",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 29),
+  version: process.env.APP_LATEST_VERSION || "1.7.10",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 30),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "تحسينات على بدء تشغيل التطبيق وإصلاحات عامة."
+  releaseNotes: process.env.APP_RELEASE_NOTES || "إصلاح توقف التطبيق عند بدء التشغيل وتحسين استقرار الإشعارات."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 app.post("/auth/login", asyncRoute(async(req,res)=>{

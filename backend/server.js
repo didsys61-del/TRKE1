@@ -351,7 +351,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
      return res.status(400).json({error:"نوع الملف أو حجمه غير مسموح (الحد 15 ميغابايت)"});
    const ext=(String(fileName||"").split(".").pop()||"bin").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,8)||"bin";
    const key=`messages/${req.user.id}/${Date.now()}-${randomUUID()}.${ext}`;
-   const command=new PutObjectCommand({Bucket:process.env.R2_BUCKET,Key:key,ContentType:contentType,Metadata:{owner:String(req.user.id)}});
+   const command=new PutObjectCommand({Bucket:process.env.R2_BUCKET,Key:key,ContentType:contentType});
    const uploadUrl=await getSignedUrl(mediaStore,command,{expiresIn:300});
    const publicUrl=process.env.R2_PUBLIC_BASE_URL.replace(/\/$/,"")+"/"+key.split("/").map(encodeURIComponent).join("/");
    res.json({uploadUrl,publicUrl,key,expiresIn:300});

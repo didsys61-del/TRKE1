@@ -29,6 +29,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.2'
+          cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android .
       - name: Enable Android core library desugaring
@@ -107,6 +109,10 @@ jobs:
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Inspect resolved Flutter dependencies
+        run: |
+          flutter pub deps --style=compact
+          flutter analyze --no-pub || true
       - name: Align flutter_webrtc Android compile SDK
         run: |
           python3 - <<'PY'
@@ -137,6 +143,11 @@ jobs:
         env:
           API_URL: https://trke1-backend-production.up.railway.app
         run: flutter build apk --release --dart-define=API_URL=${API_URL}
+      - name: Report AndroidX WorkManager dependency
+        if: always()
+        run: |
+          cd android
+          ./gradlew :app:dependencyInsight --dependency work-runtime --configuration releaseRuntimeClasspath || true
       - uses: actions/upload-artifact@v4
         with:
           name: TRKE1-android-apk

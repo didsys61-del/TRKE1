@@ -6,6 +6,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Server } from "socket.io";
 import rateLimit from "express-rate-limit";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { randomUUID } from "node:crypto";
 
 const { Pool } = pg;
 const app = express();
@@ -13,6 +16,18 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: process.env.CORS_ORIGIN || "*", methods: ["GET","POST"] } });
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL?.includes("railway") ? { rejectUnauthorized: false } : undefined });
 const PORT = Number(process.env.PORT || 8080);
+const mediaEndpoint = process.env.MEDIA_S3_ENDPOINT || (process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
+const mediaBucket = process.env.MEDIA_S3_BUCKET || process.env.R2_BUCKET || "";
+const mediaRegion = process.env.MEDIA_S3_REGION || "auto";
+const mediaAccessKey = process.env.MEDIA_S3_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || "";
+const mediaSecretKey = process.env.MEDIA_S3_SECRET_ACCESS_KEY || process.env.R2_SECRET_ACCESS_KEY || "";
+const mediaConfigured = Boolean(mediaEndpoint && mediaBucket && mediaAccessKey && mediaSecretKey);
+const mediaStore = mediaConfigured ? new S3Client({
+  region: mediaRegion,
+  endpoint: mediaEndpoint,
+  forcePathStyle: false,
+  credentials: { accessKeyId: mediaAccessKey, secretAccessKey: mediaSecretKey }
+}) : null;
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) console.warn("WARNING: JWT_SECRET is not configured");
 
@@ -114,6 +129,13 @@ const distanceKm = (a,b) => {
   const x=Math.sin(dLat/2)**2 + Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(dLon/2)**2;
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
+app.get("/app/version", (_req,res)=>res.json({
+  version: process.env.APP_LATEST_VERSION || "1.7.9",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 29),
+  downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
+  forceUpdate: process.env.APP_FORCE_UPDATE === "true",
+  releaseNotes: process.env.APP_RELEASE_NOTES || "تحسينات على بدء تشغيل التطبيق وإصلاحات عامة."
+}));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 app.post("/auth/login", asyncRoute(async(req,res)=>{
   const {username,password}=req.body || {};
@@ -323,6 +345,42 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
   const last=rows.length?rows[rows.length-1]:null;
   res.json({date,driver:driver.rows[0],distanceKm:Number(km.toFixed(2)),points:rows.length,stopCount:stops,stopMinutes:Math.round(stopMs/60000),shiftMinutes:Math.round(shiftMs/60000),shiftCount:shifts.rowCount,firstLocationAt:rows[0]?.recorded_at||null,lastLocationAt:last?.recorded_at||null,lastLocation:last?{latitude:last.latitude,longitude:last.longitude}:null,shiftStart:firstStart,shiftEnd:lastEnd,stopDetection:"تقديري: توقف محسوب عند ثبات الموقع لمدة 5 دقائق على الأقل مع استمرار وصول GPS"});
 }));
+
+ // Chat media: uploads use the Railway S3-compatible object bucket.
+ // Uploaded objects are private; the backend returns a time-limited signed read URL.
+ app.post("/media/presign",auth,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين الوسائط غير مهيأ على الخادم"});
+   const {fileName,contentType,size}=req.body||{};
+   const allowed=new Set(["image/jpeg","image/png","image/webp","audio/mp4","audio/aac","audio/mpeg","audio/ogg","audio/wav"]);
+   const bytes=Number(size);
+   if(!allowed.has(String(contentType)) || !Number.isFinite(bytes) || bytes<1 || bytes>15*1024*1024)
+     return res.status(400).json({error:"نوع الملف أو حجمه غير مسموح (الحد 15 ميغابايت)"});
+   const ext=(String(fileName||"").split(".").pop()||"bin").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,8)||"bin";
+   const key=`messages/${req.user.id}/${Date.now()}-${randomUUID()}.${ext}`;
+   const putCommand=new PutObjectCommand({Bucket:mediaBucket,Key:key,ContentType:contentType});
+   const uploadUrl=await getSignedUrl(mediaStore,putCommand,{expiresIn:300});
+   const getCommand=new GetObjectCommand({Bucket:mediaBucket,Key:key});
+   const readUrl=await getSignedUrl(mediaStore,getCommand,{expiresIn:604800});
+   res.json({uploadUrl,publicUrl:readUrl,key,expiresIn:300,readUrlExpiresIn:604800});
+ }));
+ app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
+   if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
+     const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
+       method:"POST",
+       headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
+       body:JSON.stringify({ttl:86400})
+     });
+     if(!response.ok) throw new Error("تعذر إصدار بيانات TURN من Cloudflare");
+     const result=await response.json();
+     return res.json({...result,turnConfigured:true});
+   }
+   const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
+   const iceServers=[{urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]}];
+   if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
+     iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
+   res.json({iceServers,turnConfigured:iceServers.length>1});
+ }));
+
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
   if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
@@ -333,8 +391,9 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   if(!recipientId) return res.status(404).json({error:"لم يتم العثور على حساب الإدارة"});
   const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
   if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
-  if(req.user.role==="driver" && recipient.rows[0].role!=="manager") return res.status(403).json({error:"يمكن للسائق مراسلة الإدارة فقط"});
-  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"اختر حساب سائق للمراسلة"});
+  if(String(recipientId)===String(req.user.id)) return res.status(400).json({error:"لا يمكنك مراسلة حسابك"});
+  if(!["manager","driver"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
+  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
   res.status(201).json({message:q.rows[0]});
@@ -343,10 +402,27 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
   const otherId=req.query.with;
   let sql="SELECT m.*,s.full_name AS sender_name,r.full_name AS recipient_name FROM messages m JOIN users s ON s.id=m.sender_id JOIN users r ON r.id=m.recipient_id WHERE (m.sender_id=$1 OR m.recipient_id=$1)";
   const params=[req.user.id];
-  if(otherId && req.user.role==="manager") { params.push(otherId); sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))"; }
+  if(otherId) {
+    const other=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[otherId]);
+    if(!other.rowCount || String(otherId)===String(req.user.id)) return res.status(404).json({error:"المحادثة غير موجودة"});
+    if(req.user.role==="manager" && other.rows[0].role!=="driver") return res.status(403).json({error:"لا يمكن فتح هذه المحادثة"});
+    params.push(otherId);
+    sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))";
+  } else if(req.user.role==="driver") {
+    sql+=" AND ((m.sender_id=$1 AND r.role='manager') OR (m.recipient_id=$1 AND s.role='manager'))";
+  }
   sql+=" ORDER BY m.created_at ASC LIMIT 200";
   const q=await pool.query(sql,params);
   res.json({messages:q.rows});
+}));
+app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
+  const q=await pool.query(
+    req.user.role==="manager"
+      ? "SELECT id,full_name,role FROM users WHERE role='driver' AND active=TRUE ORDER BY full_name"
+      : "SELECT id,full_name,role FROM users WHERE active=TRUE AND id<>$1 AND role IN ('manager','driver') ORDER BY CASE WHEN role='manager' THEN 0 ELSE 1 END,full_name",
+    req.user.role==="manager" ? [] : [req.user.id]
+  );
+  res.json({contacts:q.rows});
 }));
 app.patch("/messages/read",auth,asyncRoute(async(req,res)=>{
   const senderId=req.body?.senderId;
@@ -363,13 +439,33 @@ io.on("connection",socket=>{
   socket.join(`user:${socket.user.id}`);
 });
 io.on("connection",socket=>{
+
+  const allowedCallPeer=async(peerId)=>{
+    if(!/^\d+$/.test(String(peerId||"")) || String(peerId)===String(socket.user.id)) return false;
+    const peer=await pool.query("SELECT id,role,active FROM users WHERE id=$1",[peerId]);
+    if(!peer.rowCount || !peer.rows[0].active) return false;
+    if(socket.user.role==="manager") return peer.rows[0].role==="driver";
+    return ["manager","driver"].includes(peer.rows[0].role);
+  };
+  for(const eventName of ["call:offer","call:answer","call:ice","call:end"]){
+    socket.on(eventName,async(payload={})=>{
+      try{
+        const peerId=payload.recipientId;
+        if(!await allowedCallPeer(peerId)) return;
+        const safePayload={...payload,senderId:socket.user.id,senderName:socket.user.fullName||"مستخدم"};
+        delete safePayload.token;
+        io.to("user:"+peerId).emit(eventName,safePayload);
+      }catch(error){console.error("call signaling error",error);}
+    });
+  }
   socket.on("chat:typing",(payload={})=>{
     const typing=payload.typing===true;
-    if(socket.user.role==="manager"){
-      const recipient=String(payload.recipientId||"");
-      if(/^\d+$/.test(recipient)) io.to("user:"+recipient).emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"الإدارة",typing});
-    }else{
-      io.to("managers").emit("chat:typing",{userId:socket.user.id,fullName:socket.user.fullName||"السائق",typing});
+    const recipient=String(payload.recipientId||"");
+    const event={userId:socket.user.id,fullName:socket.user.fullName||(socket.user.role==="manager"?"الإدارة":"الموظف"),typing};
+    if(/^\d+$/.test(recipient) && recipient!==String(socket.user.id)){
+      io.to("user:"+recipient).emit("chat:typing",event);
+    }else if(socket.user.role==="driver"){
+      io.to("managers").emit("chat:typing",event);
     }
   });
 });

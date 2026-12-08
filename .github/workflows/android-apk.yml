@@ -63,8 +63,8 @@ jobs:
                   }
               }
               """
-              if "create(\"trke1Release\")" not in source:
-              source = source.replace("    buildTypes {", "    " + signing + chr(10) + "    buildTypes {", 1)
+                if "create(\"trke1Release\")" not in source:
+                    source = source.replace("    buildTypes {", "    " + signing + chr(10) + "    buildTypes {", 1)
               source = source.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("trke1Release")')
               if 'signingConfig = signingConfigs.getByName("trke1Release")' not in source:
                   source = source.replace("    release {", "    release {" + chr(10) + "            signingConfig = signingConfigs.getByName(\"trke1Release\")", 1)
@@ -78,8 +78,8 @@ jobs:
                   }
               }
               """
-              if "trke1Release {" not in source:
-              source = source.replace("    buildTypes {", "    " + signing + chr(10) + "    buildTypes {", 1)
+                if "trke1Release {" not in source:
+                    source = source.replace("    buildTypes {", "    " + signing + chr(10) + "    buildTypes {", 1)
               source = source.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.trke1Release")
               if "signingConfig signingConfigs.trke1Release" not in source:
                   source = source.replace("    release {", "    release {" + chr(10) + "            signingConfig signingConfigs.trke1Release", 1)

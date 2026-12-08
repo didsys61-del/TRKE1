@@ -3,12 +3,8 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
-  push:
     branches: [main]
-    paths:
-      - "mobile/**"
-      - ".github/workflows/android-apk.yml"
+    tags: ['v*']
   pull_request:
     branches: [main]
     paths:

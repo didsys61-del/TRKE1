@@ -26,8 +26,8 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const String trke1Version = '1.7.10';
-const int trke1BuildNumber = 30;
+const String trke1Version = '1.7.11';
+const int trke1BuildNumber = 31;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -370,14 +370,14 @@ class _StartupGateState extends State<StartupGate> {
                 Text(
                   'الإصدار الحالي: $trke1Version\n'
                   'الإصدار الجديد: $remoteVersion\n'
-                  '\${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
+                  '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
                   textAlign: TextAlign.right,
                 ),
                 if (_downloadingUpdate) ...[
                   const SizedBox(height: 18),
                   LinearProgressIndicator(value: _downloadProgress > 0 ? _downloadProgress : null),
                   const SizedBox(height: 8),
-                  Text(_downloadProgress > 0 ? 'جارٍ تنزيل التحديث: \${(_downloadProgress * 100).round()}%' : 'جارٍ الاتصال وتنزيل التحديث...'),
+                  Text(_downloadProgress > 0 ? 'جارٍ تنزيل التحديث: ${(_downloadProgress * 100).round()}%' : 'جارٍ الاتصال وتنزيل التحديث...'),
                 ],
                 if (_updateDownloadError != null) ...[
                   const SizedBox(height: 12),

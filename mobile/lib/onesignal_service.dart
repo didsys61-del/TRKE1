@@ -46,6 +46,25 @@ class OneSignalService {
     debugPrint('OneSignal push subscription registered: $subscriptionId');
   }
 
+  static Future<void> setIdentity(Map<String, dynamic> user) async {
+    try {
+      await initialize();
+      final id = (user['id'] ?? '').toString().trim();
+      final role = (user['role'] ?? '').toString().trim();
+      if (id.isEmpty || (role != 'driver' && role != 'manager')) return;
+      OneSignal.login(id);
+      OneSignal.User.addTags({'trke1_role': role, 'trke1_active': 'true'});
+    } catch (error, stackTrace) {
+      debugPrint('OneSignal identity sync failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  static Future<void> clearIdentity() async {
+    try { await OneSignal.logout(); }
+    catch (error) { debugPrint('OneSignal logout failed: $error'); }
+  }
+
   static Future<bool> requestPermission() async {
     try {
       return await OneSignal.Notifications.requestPermission(false);

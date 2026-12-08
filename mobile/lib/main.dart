@@ -311,8 +311,8 @@ class _StartupGateState extends State<StartupGate> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
           content: Text(
-            'الإصدار الحالي: $trke1Version\\n'
-            'الإصدار الجديد: $remoteVersion\\n'
+            'الإصدار الحالي: $trke1Version\n'
+            'الإصدار الجديد: $remoteVersion\n'
             '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
             textAlign: TextAlign.right,
           ),

@@ -933,6 +933,9 @@ class _ChatPageState extends State<ChatPage> {
  io.Socket? socket;
  RTCPeerConnection? peer;
  MediaStream? localStream;
+ final List<RTCIceCandidate> pendingRemoteCandidates=[];
+ dynamic callRecipientId;
+ dynamic get _peerId=>widget.otherId??callRecipientId;
  bool loading=false,sending=false,otherTyping=false,recording=false,callBusy=false;
  String? error;
  Timer? typingTimer;
@@ -942,6 +945,7 @@ class _ChatPageState extends State<ChatPage> {
  @override void initState(){
   super.initState();
   load();
+  if(widget.otherId==null)_resolveCallRecipient();
   timer=Timer.periodic(const Duration(seconds:4),(_)=>load());
   socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
   socket!.on('message:new',(payload){load();if(Api.user?['role']=='driver')_playIncomingSound();});
@@ -954,6 +958,7 @@ class _ChatPageState extends State<ChatPage> {
  }
  @override void dispose(){timer?.cancel();typingTimer?.cancel();socket?.emit('chat:typing',{'recipientId':widget.otherId,'typing':false});socket?.dispose();input.dispose();scroll.dispose();recorder.dispose();audioPlayer.dispose();_closeCall(notify:false);super.dispose();}
  Future<void> _playIncomingSound()async{await playDriverAlertSound();}
+ Future<void> _resolveCallRecipient() async {try{final r=await Api.call('GET','/messages/contacts');final contacts=List<dynamic>.from(r['contacts']??[]);final manager=contacts.where((x)=>x['role']=='manager').toList();if(manager.isNotEmpty&&mounted)setState(()=>callRecipientId=manager.first['id']);}catch(_){}}
  Future<void> load() async {
   if(loading)return;
   loading=true;
@@ -1036,24 +1041,24 @@ class _ChatPageState extends State<ChatPage> {
   peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
-  peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':widget.otherId,'candidate':candidate.toMap()});};
+  peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
   peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateConnected)setState(()=>callBusy=false);};
  }
  Future<void> _startCall() async {
-  if(widget.otherId==null||callBusy)return;
+  if(_peerId==null||callBusy)return;
   setState(()=>callBusy=true);
   try{
    await _createPeer();
    final offer=await peer!.createOffer();
    await peer!.setLocalDescription(offer);
-   socket?.emit('call:offer',{'recipientId':widget.otherId,'sdp':offer.toMap()});
+   socket?.emit('call:offer',{'recipientId':_peerId,'sdp':offer.toMap()});
    if(mounted){callDialogOpen=true;showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('اتصال بـ ${widget.otherName}'),content:const Text('جارٍ الاتصال...'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء'))]));}
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
  }
  void _onIncomingOffer(dynamic payload) {
-  if(!mounted||payload?['senderId']?.toString()!=widget.otherId?.toString()||callBusy)return;
+  if(!mounted||payload?['senderId']?.toString()!=_peerId?.toString()||callBusy)return;
   setState(()=>incomingCall=payload);
-  showDialog(context:context,builder:(_)=>AlertDialog(title:Text('مكالمة واردة من ${widget.otherName}'),content:const Text('هل تريد الرد على المكالمة الصوتية؟'),actions:[TextButton(onPressed:(){Navigator.pop(context);socket?.emit('call:end',{'recipientId':widget.otherId});setState(()=>incomingCall=null);},child:const Text('رفض')),FilledButton(onPressed:(){Navigator.pop(context);_acceptCall(payload);},child:const Text('رد'))]));
+  showDialog(context:context,builder:(_)=>AlertDialog(title:Text('مكالمة واردة من ${widget.otherName}'),content:const Text('هل تريد الرد على المكالمة الصوتية؟'),actions:[TextButton(onPressed:(){Navigator.pop(context);socket?.emit('call:end',{'recipientId':_peerId});setState(()=>incomingCall=null);},child:const Text('رفض')),FilledButton(onPressed:(){Navigator.pop(context);_acceptCall(payload);},child:const Text('رد'))]));
  }
  Future<void> _acceptCall(dynamic payload) async {
   setState(()=>callBusy=true);
@@ -1061,9 +1066,10 @@ class _ChatPageState extends State<ChatPage> {
    await _createPeer();
    final sdp=payload['sdp'];
    await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+   for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
    final answer=await peer!.createAnswer();
    await peer!.setLocalDescription(answer);
-   socket?.emit('call:answer',{'recipientId':widget.otherId,'sdp':answer.toMap()});
+   socket?.emit('call:answer',{'recipientId':_peerId,'sdp':answer.toMap()});
    setState(()=>incomingCall=null);
    if(mounted){callDialogOpen=true;showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('مكالمة مع ${widget.otherName}'),content:const Text('المكالمة الصوتية نشطة'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء المكالمة'))]));}
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر الرد: $e')));}
@@ -1072,14 +1078,15 @@ class _ChatPageState extends State<ChatPage> {
   if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
   final sdp=payload['sdp'];
   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+  for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
  }
  Future<void> _onRemoteIce(dynamic payload) async {
   if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
   final c=payload['candidate'];
-  if(c!=null)await peer!.addCandidate(RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']));
+  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(peer!.getRemoteDescription()!=null)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
  }
  Future<void> _closeCall({bool notify=true}) async {
-  if(notify&&widget.otherId!=null)socket?.emit('call:end',{'recipientId':widget.otherId});
+  if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
   localStream=null;peer=null;
   if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
@@ -1087,7 +1094,7 @@ class _ChatPageState extends State<ChatPage> {
  @override Widget build(BuildContext context) {
   final myId=Api.user?['id'];
   return Scaffold(
-   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text(widget.otherName,style:const TextStyle(fontSize:17)),Text(otherTyping?t('يكتب الآن...','typing...'):t('متصل بالمحادثة','Chat active'),style:const TextStyle(fontSize:10,color:Colors.white70))]),actions:[if(widget.otherId!=null)IconButton(tooltip:'مكالمة صوتية',onPressed:callBusy?null:_startCall,icon:const Icon(Icons.call)),IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
+   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text(widget.otherName,style:const TextStyle(fontSize:17)),Text(otherTyping?t('يكتب الآن...','typing...'):t('متصل بالمحادثة','Chat active'),style:const TextStyle(fontSize:10,color:Colors.white70))]),actions:[if(widget.otherId!=null||callRecipientId!=null)IconButton(tooltip:'مكالمة صوتية',onPressed:callBusy?null:_startCall,icon:const Icon(Icons.call)),IconButton(onPressed:load,icon:const Icon(Icons.refresh))]),
    body:Column(children:[
     Container(width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:14,vertical:9),decoration:const BoxDecoration(gradient:LinearGradient(colors:[Color(0xffeaf2ff),Color(0xfffff1df)])),child:const Text('تواصل سريع بين الإدارة والسائق • لا تشارك كلمات المرور أو بيانات حساسة',textAlign:TextAlign.right,style:TextStyle(fontSize:11,color:navy))),
     if(error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(error!,style:const TextStyle(color:Colors.red))),

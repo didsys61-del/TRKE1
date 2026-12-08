@@ -137,6 +137,47 @@ app.get("/app/version", (_req,res)=>res.json({
   releaseNotes: process.env.APP_RELEASE_NOTES || "إصلاح توقف التطبيق عند بدء التشغيل وتحسين استقرار الإشعارات."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
+
+const adminBroadcastLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
+app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, asyncRoute(async(req,res)=>{
+  const type=String(req.body?.type||"warning");
+  const title=String(req.body?.title||"").trim().slice(0,100);
+  const body=String(req.body?.body||"").trim().slice(0,1500);
+  if(!["warning","notice","weather"].includes(type)) return res.status(400).json({error:"نوع التنبيه غير صالح"});
+  if(!body) return res.status(400).json({error:"اكتب نص التنبيه"});
+  const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
+  const restKey=process.env.ONESIGNAL_REST_API_KEY;
+  if(!restKey) return res.status(503).json({error:"إرسال الإشعارات غير مفعّل على الخادم بعد. أضف مفتاح OneSignal REST API إلى متغيرات Railway باسم ONESIGNAL_REST_API_KEY."});
+  const heading=title || (type==="weather"?"تنبيه جوي من الإدارة":type==="notice"?"تنويه من الإدارة":"تحذير إداري مهم");
+  const response=await fetch("https://api.onesignal.com/notifications",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Key "+restKey},
+    body:JSON.stringify({
+      app_id:appId,
+      headings:{ar:heading,en:heading},
+      contents:{ar:body,en:body},
+      filters:[
+        {field:"tag",key:"trke1_role",relation:"=",value:"driver"},
+        {field:"tag",key:"trke1_active",relation:"=",value:"true"}
+      ],
+      priority:type==="warning"?10:8,
+      ttl:86400,
+      name:"TRKE1 admin "+type,
+      data:{type,source:"admin_broadcast"}
+    })
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok){
+    console.error("OneSignal broadcast failed",response.status,result.errors||result);
+    return res.status(502).json({error:"تعذر إرسال الإشعار عبر OneSignal. تحقق من مفتاح الخدمة وإعدادات FCM."});
+  }
+  await pool.query(
+    "INSERT INTO operational_events(actor_id,event_type,severity,details) VALUES($1,'admin_broadcast',$2,$3)",
+    [req.user.id,type==="warning"?"warning":"info",JSON.stringify({type,title:heading,notificationId:result.id||null,recipients:result.recipients??null})]
+  );
+  res.status(202).json({ok:true,notificationId:result.id||null,recipients:result.recipients??null,type});
+}));
+
 app.post("/auth/login", asyncRoute(async(req,res)=>{
   const {username,password}=req.body || {};
   if(!username || !password) return res.status(400).json({error:"أدخل اسم المستخدم وكلمة المرور"});

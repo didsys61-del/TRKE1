@@ -1038,7 +1038,7 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _createPeer() async {
   final cfg=await _iceConfig();
-  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});
+  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;pendingRemoteCandidates.clear();
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
   peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
@@ -1065,7 +1065,7 @@ class _ChatPageState extends State<ChatPage> {
   try{
    await _createPeer();
    final sdp=payload['sdp'];
-   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));remoteDescriptionSet=true;
    for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
    final answer=await peer!.createAnswer();
    await peer!.setLocalDescription(answer);
@@ -1077,18 +1077,18 @@ class _ChatPageState extends State<ChatPage> {
  Future<void> _onCallAnswer(dynamic payload) async {
   if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
   final sdp=payload['sdp'];
-  await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));
+  await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));remoteDescriptionSet=true;
   for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
  }
  Future<void> _onRemoteIce(dynamic payload) async {
   if(payload?['senderId']?.toString()!=widget.otherId?.toString()||peer==null)return;
   final c=payload['candidate'];
-  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(peer!.getRemoteDescription()!=null)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
+  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(remoteDescriptionSet)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
  }
  Future<void> _closeCall({bool notify=true}) async {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
-  localStream=null;peer=null;
+  localStream=null;peer=null;remoteDescriptionSet=false;pendingRemoteCandidates.clear();
   if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
  }
  @override Widget build(BuildContext context) {

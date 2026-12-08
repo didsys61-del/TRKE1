@@ -1038,7 +1038,7 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _createPeer() async {
   final cfg=await _iceConfig();
-  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;pendingRemoteCandidates.clear();
+  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
   peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
@@ -1048,6 +1048,7 @@ class _ChatPageState extends State<ChatPage> {
   if(_peerId==null||callBusy)return;
   setState(()=>callBusy=true);
   try{
+   pendingRemoteCandidates.clear();
    await _createPeer();
    final offer=await peer!.createOffer();
    await peer!.setLocalDescription(offer);

@@ -118,9 +118,9 @@ jobs:
           for p in files:
               s = p.read_text()
               patterns = [
-                  (r"compileSdkVersion\\s+\\d+", "compileSdkVersion 35"),
-                  (r"compileSdk\\s*=\\s*\\d+", "compileSdk = 35"),
-                  (r"compileSdk\\s+\\d+", "compileSdk 35"),
+                  (r"compileSdkVersion\s+\d+", "compileSdkVersion 35"),
+                  (r"compileSdk\s*=\s*\d+", "compileSdk = 35"),
+                  (r"compileSdk\s+\d+", "compileSdk 35"),
               ]
               changed = False
               for pattern, replacement in patterns:

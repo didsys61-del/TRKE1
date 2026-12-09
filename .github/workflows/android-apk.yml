@@ -42,14 +42,29 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import base64, os
+          import base64, os, re, subprocess
           from pathlib import Path
           required = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "ANDROID_STORE_PASSWORD"]
           if not all(os.environ.get(name) for name in required):
               print("WARNING: Android signing secrets are incomplete; this APK will use the temporary CI debug certificate and cannot update an existing differently-signed installation.")
               Path(os.environ["GITHUB_OUTPUT"]).write_text("configured=false\n")
               raise SystemExit(0)
-          Path("android/app/trke1-release.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"], validate=True))
+          encoded = re.sub(r"\s+", "", os.environ["ANDROID_KEYSTORE_BASE64"])
+          if len(encoded) % 4 == 1:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 is truncated or contains invalid characters. Re-copy the complete keystore_base64.txt value into the GitHub secret.")
+          encoded += "=" * ((-len(encoded)) % 4)
+          try:
+              keystore = base64.b64decode(encoded, validate=True)
+          except Exception as error:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 is not valid Base64. Re-copy the complete keystore_base64.txt value into the GitHub secret.") from error
+          keystore_path = Path("android/app/trke1-release.jks")
+          keystore_path.write_bytes(keystore)
+          check = subprocess.run(
+              ["keytool", "-list", "-keystore", str(keystore_path), "-storepass", os.environ["ANDROID_STORE_PASSWORD"], "-alias", os.environ["ANDROID_KEY_ALIAS"]],
+              capture_output=True, text=True
+          )
+          if check.returncode != 0:
+              raise SystemExit("The keystore file, store password, or key alias is incorrect. Recheck the four Android signing secrets.")
           candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
           gradle = next((p for p in candidates if p.exists()), None)
           if gradle is None:

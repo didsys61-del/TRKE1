@@ -130,11 +130,11 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.13",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 33),
+  version: process.env.APP_LATEST_VERSION || "1.7.14",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 34),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة اختيار نغمة تنبيه من المدير وتحكم الموظف بإشعارات جهازه، مع تحسينات عامة."
+  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة بلاغات الطريق المجتمعية ومزامنتها على خريطتي المدير والموظف، مع تحسينات عامة."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 
@@ -309,6 +309,8 @@ app.patch("/shift/request/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
     if(!rq.rowCount||rq.rows[0].status!=="pending"){await client.query("ROLLBACK");return res.status(409).json({error:"الطلب غير موجود أو تمت مراجعته"});}
     const r=rq.rows[0];
     if(decision==="approved"){
+      // Serialize approvals per driver before checking the existing open-shift constraint.
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[r.driver_id]);
       const open=await client.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') FOR UPDATE",[r.driver_id]);
       if(open.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"لدى السائق وردية مجدولة أو نشطة بالفعل"});}
       const now=new Date();
@@ -320,7 +322,11 @@ app.patch("/shift/request/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
     await client.query("COMMIT");
     io.to("user:"+r.driver_id).emit("shift:request-result",updated.rows[0]);
     res.json({request:updated.rows[0]});
-  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+  }catch(e){
+    await client.query("ROLLBACK");
+    if(e.code==="23505")return res.status(409).json({error:"لدى الموظف دوام مجدول بالفعل. حدّث القائمة قبل الموافقة."});
+    throw e;
+  }finally{client.release();}
 }));
 app.get("/manager/overview",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT u.id AS driver_id,u.full_name,
@@ -336,6 +342,64 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT e.*,u.full_name AS driver_name FROM operational_events e LEFT JOIN users u ON u.id=e.driver_id ORDER BY e.created_at DESC LIMIT 200`);
   res.json({events:q.rows});
 }));
+
+ // Community road reports reuse operational_events.details (JSONB); no schema changes.
+ const roadReportCategories = new Set(["pothole","speed_bump","damaged_road","obstacle","congestion","accident","closed_road"]);
+ app.get("/road-reports",auth,asyncRoute(async(_req,res)=>{
+   const q=await pool.query(`
+     SELECT e.id,e.driver_id,e.details,e.created_at,u.full_name AS driver_name,
+       (SELECT COUNT(*)::int FROM operational_events c
+        WHERE c.event_type='road_report_confirmed' AND c.details->>'reportId'=e.id::text) AS confirmations
+     FROM operational_events e
+     LEFT JOIN users u ON u.id=e.driver_id
+     WHERE e.event_type='road_report'
+       AND e.created_at>NOW()-interval '12 hours'
+       AND NOT EXISTS(
+         SELECT 1 FROM operational_events x
+         WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text
+       )
+     ORDER BY e.created_at DESC LIMIT 200
+   `);
+   res.json({reports:q.rows});
+ }));
+ app.post("/road-reports",auth,asyncRoute(async(req,res)=>{
+   if(req.user.role!=="driver") return res.status(403).json({error:"إرسال بلاغات الطريق متاح للموظفين فقط"});
+   const category=String(req.body?.category||"");
+   const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
+   if(!roadReportCategories.has(category)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180)
+     return res.status(400).json({error:"نوع البلاغ أو إحداثياته غير صحيحة"});
+   const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+   if(!shift.rowCount) return res.status(403).json({error:"يمكن إرسال بلاغ الطريق أثناء الشفت النشط فقط"});
+   const details={category,latitude,longitude,description:String(req.body?.description||"").trim().slice(0,240)};
+   const q=await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$1,'road_report','warning',$2) RETURNING id,driver_id,details,created_at",[req.user.id,JSON.stringify(details)]);
+   const report={...q.rows[0],driver_name:req.user.fullName,confirmations:0};
+   io.to("managers").emit("road-report:new",report);
+   io.to("drivers").emit("road-report:new",report);
+   res.status(201).json({report});
+ }));
+ app.post("/road-reports/:id/confirm",auth,asyncRoute(async(req,res)=>{
+   if(req.user.role!=="driver") return res.status(403).json({error:"تأكيد البلاغات متاح للموظفين فقط"});
+   const report=await pool.query("SELECT id,driver_id FROM operational_events e WHERE id=$1 AND event_type='road_report' AND created_at>NOW()-interval '12 hours' AND NOT EXISTS(SELECT 1 FROM operational_events x WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text)",[req.params.id]);
+   if(!report.rowCount) return res.status(404).json({error:"البلاغ غير موجود أو انتهت صلاحيته"});
+   if(String(report.rows[0].driver_id)===String(req.user.id)) return res.status(409).json({error:"لا يمكنك تأكيد بلاغك بنفسك"});
+   const prior=await pool.query("SELECT id FROM operational_events WHERE event_type='road_report_confirmed' AND actor_id=$1 AND details->>'reportId'=$2 LIMIT 1",[req.user.id,String(req.params.id)]);
+   if(prior.rowCount) return res.status(409).json({error:"سبق أن أكدت هذا البلاغ"});
+   await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$2,'road_report_confirmed','info',$3)",[report.rows[0].driver_id,req.user.id,JSON.stringify({reportId:String(req.params.id)})]);
+   const result={reportId:String(req.params.id),driverId:req.user.id};
+   io.to("managers").emit("road-report:confirmed",result);
+   io.to("drivers").emit("road-report:confirmed",result);
+   res.json({ok:true});
+ }));
+ app.patch("/road-reports/:id/close",auth,managerOnly,asyncRoute(async(req,res)=>{
+   const report=await pool.query("SELECT id,driver_id FROM operational_events e WHERE id=$1 AND event_type='road_report' AND NOT EXISTS(SELECT 1 FROM operational_events x WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text)",[req.params.id]);
+   if(!report.rowCount) return res.status(404).json({error:"البلاغ غير موجود أو تمت مراجعته"});
+   await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$2,'road_report_closed','info',$3)",[report.rows[0].driver_id,req.user.id,JSON.stringify({reportId:String(req.params.id),reason:String(req.body?.reason||"reviewed").slice(0,80)})]);
+   const result={reportId:String(req.params.id)};
+   io.to("managers").emit("road-report:closed",result);
+   io.to("drivers").emit("road-report:closed",result);
+   res.json({ok:true});
+ }));
+
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
   const q=await pool.query("UPDATE driver_shifts SET status='completed',ended_at=NOW() WHERE driver_id=$1 AND status='active' RETURNING *",[req.user.id]);
@@ -438,25 +502,31 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    res.json({uploadUrl,publicUrl:readUrl,key,expiresIn:300,readUrlExpiresIn:604800});
  }));
  app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
-   if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
-     const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
-       method:"POST",
-       headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
-       body:JSON.stringify({ttl:86400})
-     });
-     if(!response.ok) throw new Error("تعذر إصدار بيانات TURN من Cloudflare");
-     const result=await response.json();
+ const stunServers=[
+  {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
+  {urls:["stun:stun.l.google.com:19302"]}
+ ];
+ if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
+  try{
+   const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
+    method:"POST",
+    headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
+    body:JSON.stringify({ttl:86400}),
+    signal:AbortSignal.timeout(8000)
+   });
+   if(response.ok){
+    const result=await response.json();
+    if(Array.isArray(result.iceServers)&&result.iceServers.length)
      return res.json({...result,turnConfigured:true});
    }
-   const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
-   const iceServers=[
-     {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
-     {urls:["stun:stun.l.google.com:19302"]}
-   ];
-   if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
-     iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
-   res.json({iceServers,turnConfigured:iceServers.length>1});
- }));
+   console.error("Cloudflare TURN credentials unavailable; using STUN fallback. HTTP",response.status);
+  }catch(error){console.error("Cloudflare TURN request failed; using STUN fallback:",error.message);}
+ }
+ const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
+ if(urls.length&&process.env.TURN_USERNAME&&process.env.TURN_CREDENTIAL)
+  return res.json({iceServers:[...stunServers,{urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL}],turnConfigured:true});
+ return res.json({iceServers:stunServers,turnConfigured:false});
+}));
 
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
@@ -522,6 +592,7 @@ io.use((socket,next)=>{
 });
 io.on("connection",socket=>{
   if(socket.user.role==="manager") socket.join("managers");
+  if(socket.user.role==="driver") socket.join("drivers");
   socket.join(`user:${socket.user.id}`);
 });
 io.on("connection",socket=>{

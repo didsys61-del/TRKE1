@@ -303,8 +303,11 @@ jobs:
           test -n "$APKSIGNER" && test -n "$AAPT"
           KEY_FP="$(keytool -list -v -keystore android/app/trke1-release.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_STORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
           APK_FP="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          echo "Configured release keystore certificate SHA-256: $KEY_FP"
+          echo "Built APK signer certificate SHA-256: $APK_FP"
+          (cd android && ./gradlew :app:signingReport --console=plain)
           if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
-            echo "APK signing certificate does not match the configured TRKE1 release keystore."
+            echo "APK signing certificate does not match the configured TRKE1 release keystore; see the two public fingerprints and Gradle signing report above."
             exit 1
           fi
           VERSION_LINE="$(grep '^version:' pubspec.yaml | head -n 1 | sed 's/version:[[:space:]]*//')"

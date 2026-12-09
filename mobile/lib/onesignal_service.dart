@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 /// OneSignal integration for TRKE1.
@@ -14,6 +16,11 @@ class OneSignalService {
 
     try {
       OneSignal.initialize(_appId);
+      OneSignal.Notifications.addForegroundWillDisplayListener((event) {
+        // Android may suppress notification sounds while the app is in focus.
+        // Play the system alert tone without interrupting OneSignal display.
+        unawaited(SystemSound.play(SystemSoundType.alert));
+      });
       _initialized = true;
 
       if (kDebugMode) {

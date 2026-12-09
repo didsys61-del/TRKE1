@@ -285,6 +285,9 @@ jobs:
       - name: Build release APK
         env:
           API_URL: https://trke1-backend-production.up.railway.app
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: flutter build apk --release --dart-define=API_URL=${API_URL}
       - name: Upload build diagnostics
         if: always()

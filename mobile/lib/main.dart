@@ -974,7 +974,7 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('محادثات الموظفين'),
+        title: const Text('محادثات الموظفين والرسائل الواردة'),
         actions: [
           IconButton(
             tooltip: 'تحديث القائمة',

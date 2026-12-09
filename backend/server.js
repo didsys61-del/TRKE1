@@ -471,7 +471,8 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
-  void sendOneSignalPush([recipientId],"رسالة جديدة في TRKE1",String(body).trim().slice(0,160),{type:"chat_message",senderId:String(req.user.id)});
+  const pushBody=String(body).startsWith("media:")?"أرسل مرفقاً جديداً":String(body).trim().slice(0,160);
+  void sendOneSignalPush([recipientId],"رسالة جديدة في TRKE1",pushBody,{type:"chat_message",senderId:String(req.user.id)});
   res.status(201).json({message:q.rows[0]});
 }));
 app.get("/messages",auth,asyncRoute(async(req,res)=>{

@@ -138,6 +138,34 @@ app.get("/app/version", (_req,res)=>res.json({
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 
+async function sendOneSignalPush(externalIds,title,body,data={}) {
+  const restKey=process.env.ONESIGNAL_REST_API_KEY;
+  if(!restKey || !externalIds.length) return;
+  try {
+    const response=await fetch("https://api.onesignal.com/notifications",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Key "+restKey},
+      body:JSON.stringify({
+        app_id:process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713",
+        headings:{ar:title,en:title},
+        contents:{ar:body,en:body},
+        include_aliases:{external_id:externalIds.map(String)},
+        target_channel:"push",
+        idempotency_key:randomUUID(),
+        priority:10,
+        ttl:86400,
+        data
+      })
+    });
+    if(!response.ok) {
+      const detail=await response.text().catch(()=> "");
+      console.error("OneSignal message push failed",response.status,detail.slice(0,500));
+    }
+  } catch(error) {
+    console.error("OneSignal message push error",error);
+  }
+}
+
 const adminBroadcastLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
 app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, asyncRoute(async(req,res)=>{
   const type=String(req.body?.type||"warning");
@@ -443,6 +471,7 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
+  void sendOneSignalPush([recipientId],"رسالة جديدة في TRKE1",String(body).trim().slice(0,160),{type:"chat_message",senderId:String(req.user.id)});
   res.status(201).json({message:q.rows[0]});
 }));
 app.get("/messages",auth,asyncRoute(async(req,res)=>{

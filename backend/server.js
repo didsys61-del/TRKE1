@@ -496,25 +496,31 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    res.json({uploadUrl,publicUrl:readUrl,key,expiresIn:300,readUrlExpiresIn:604800});
  }));
  app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
-   if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
-     const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
-       method:"POST",
-       headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
-       body:JSON.stringify({ttl:86400})
-     });
-     if(!response.ok) throw new Error("تعذر إصدار بيانات TURN من Cloudflare");
-     const result=await response.json();
+ const stunServers=[
+  {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
+  {urls:["stun:stun.l.google.com:19302"]}
+ ];
+ if(process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN){
+  try{
+   const response=await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(process.env.TURN_KEY_ID)+"/credentials/generate-ice-servers",{
+    method:"POST",
+    headers:{Authorization:"Bearer "+process.env.TURN_KEY_API_TOKEN,"Content-Type":"application/json"},
+    body:JSON.stringify({ttl:86400}),
+    signal:AbortSignal.timeout(8000)
+   });
+   if(response.ok){
+    const result=await response.json();
+    if(Array.isArray(result.iceServers)&&result.iceServers.length)
      return res.json({...result,turnConfigured:true});
    }
-   const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
-   const iceServers=[
-     {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
-     {urls:["stun:stun.l.google.com:19302"]}
-   ];
-   if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
-     iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
-   res.json({iceServers,turnConfigured:iceServers.length>1});
- }));
+   console.error("Cloudflare TURN credentials unavailable; using STUN fallback. HTTP",response.status);
+  }catch(error){console.error("Cloudflare TURN request failed; using STUN fallback:",error.message);}
+ }
+ const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
+ if(urls.length&&process.env.TURN_USERNAME&&process.env.TURN_CREDENTIAL)
+  return res.json({iceServers:[...stunServers,{urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL}],turnConfigured:true});
+ return res.json({iceServers:stunServers,turnConfigured:false});
+}));
 
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};

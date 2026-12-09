@@ -26,8 +26,8 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const String trke1Version = '1.7.12';
-const int trke1BuildNumber = 32;
+const String trke1Version = '1.7.13';
+const int trke1BuildNumber = 33;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -105,7 +105,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
        final recipient=int.tryParse((message['recipient_id']??'').toString());
        if(id>last&&recipient==userId&&message['read_at']==null){
         final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
-        await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, const NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:true)));
+        if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
        }
       }
       if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
@@ -868,6 +868,7 @@ class _AdminBroadcastPageState extends State<AdminBroadcastPage> {
  final titleController=TextEditingController();
  final bodyController=TextEditingController();
  String kind='warning';
+ String tone='alert';
  bool sending=false;
  String? error;
  String get defaultTitle=>kind=='weather'?'تنبيه جوي من الإدارة':kind=='notice'?'تنويه من الإدارة':'تحذير إداري مهم';
@@ -884,7 +885,7 @@ class _AdminBroadcastPageState extends State<AdminBroadcastPage> {
   if(confirmed!=true||!mounted)return;
   setState(()=>{sending=true,error=null});
   try{
-   final result=await Api.call('POST','/admin/notifications',{'type':kind,'title':title,'body':body});
+   final result=await Api.call('POST','/admin/notifications',{'type':kind,'title':title,'body':body,'tone':tone});
    if(!mounted)return;
    final recipients=result['recipients'];
    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إرسال التنبيه إلى ${recipients??'المشتركين'} من السائقين')));
@@ -907,6 +908,10 @@ class _AdminBroadcastPageState extends State<AdminBroadcastPage> {
     ],onChanged:sending?null:(v)=>setState(()=>kind=v??'warning')),
     const SizedBox(height:12),
     TextField(controller:titleController,maxLength:100,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'عنوان الإشعار (اختياري)',border:OutlineInputBorder())),
+    const SizedBox(height:12),
+    DropdownButtonFormField<String>(value:tone,decoration:const InputDecoration(labelText:'صوت التنبيه للمستلمين عند فتح التطبيق',border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'alert',child:Text('نغمة واضحة')),DropdownMenuItem(value:'click',child:Text('نغمة هادئة'))],onChanged:sending?null:(v)=>setState(()=>tone=v??'alert')),
+    const SizedBox(height:8),
+    OutlinedButton.icon(onPressed:()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert),icon:const Icon(Icons.volume_up),label:const Text('تجربة النغمة المختارة')),
     const SizedBox(height:8),
     TextField(controller:bodyController,minLines:4,maxLines:7,maxLength:1500,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'نص التنبيه',hintText:'مثال: بسبب الأمطار يرجى تخفيف السرعة وترك مسافة أمان...',alignLabelWithHint:true,border:OutlineInputBorder())),
     if(error!=null)Padding(padding:const EdgeInsets.only(bottom:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),
@@ -1306,7 +1311,7 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
   }catch(_){}
  }
  Future<void> toggleAlertSound()async{final p=await SharedPreferences.getInstance();alertSoundEnabled=!alertSoundEnabled;await p.setBool('driver_alert_sound',alertSoundEnabled);if(mounted){setState((){});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alertSoundEnabled?'تم تشغيل صوت التنبيهات':'تم كتم صوت التنبيهات')));}}
- Future<void> openSoundSettings()async{final prefs=await SharedPreferences.getInstance();String tone=prefs.getString('driver_alert_tone')??'alert';bool enabled=prefs.getBool('driver_alert_sound')??true;if(!mounted)return;await showModalBottomSheet<void>(context:context,builder:(sheet)=>StatefulBuilder(builder:(ctx,setSheet)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('إعدادات صوت التنبيهات',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),SwitchListTile(value:enabled,title:const Text('تشغيل صوت تنبيهات المدير'),onChanged:(v)async{enabled=v;await prefs.setBool('driver_alert_sound',v);setSheet((){});if(mounted)setState(()=>alertSoundEnabled=v);}),RadioListTile<String>(value:'alert',groupValue:tone,title:const Text('نغمة تنبيه واضحة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),RadioListTile<String>(value:'click',groupValue:tone,title:const Text('نغمة هادئة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),const SizedBox(height:6),FilledButton.icon(onPressed:enabled?()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert):null,icon:const Icon(Icons.volume_up),label:const Text('تجربة الصوت')),const SizedBox(height:6)])))));if(mounted){final p=await SharedPreferences.getInstance();setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);}}
+ Future<void> openSoundSettings()async{final prefs=await SharedPreferences.getInstance();String tone=prefs.getString('driver_alert_tone')??'alert';bool enabled=prefs.getBool('driver_alert_sound')??true;bool notificationsEnabled=prefs.getBool('driver_notifications_enabled')??true;if(!mounted)return;await showModalBottomSheet<void>(context:context,builder:(sheet)=>StatefulBuilder(builder:(ctx,setSheet)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('إعدادات الإشعارات والصوت',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),SwitchListTile(value:notificationsEnabled,title:const Text('استقبال إشعارات الإدارة'),subtitle:const Text('إيقافه يمنع وصول الإشعارات إلى هذا الجهاز'),onChanged:(v)async{notificationsEnabled=v;await prefs.setBool('driver_notifications_enabled',v);if(v){OneSignalService.optIn();}else{OneSignalService.optOut();}setSheet((){});}),SwitchListTile(value:enabled,title:const Text('تشغيل صوت التنبيهات'),onChanged:(v)async{enabled=v;await prefs.setBool('driver_alert_sound',v);setSheet((){});if(mounted)setState(()=>alertSoundEnabled=v);}),RadioListTile<String>(value:'alert',groupValue:tone,title:const Text('نغمة تنبيه واضحة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),RadioListTile<String>(value:'click',groupValue:tone,title:const Text('نغمة هادئة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),const SizedBox(height:6),FilledButton.icon(onPressed:enabled?()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert):null,icon:const Icon(Icons.volume_up),label:const Text('تجربة الصوت')),const SizedBox(height:6)])))));if(mounted){final p=await SharedPreferences.getInstance();setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);}}
  Future<Position?> _getReportPosition()async{
   try{
    var permission=await Geolocator.checkPermission();

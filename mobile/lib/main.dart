@@ -462,7 +462,7 @@ class _LoginState extends State<LoginPage>{
 }
 class ManagerPage extends StatefulWidget{const ManagerPage({super.key});@override State<ManagerPage> createState()=>_ManagerState();}
 class _ManagerState extends State<ManagerPage> with WidgetsBindingObserver{
- List<dynamic> drivers=[],locations=[],zones=[],shiftRequests=[],roadReports=[];Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;String driverSearch='';String driverFilter='all';String? focusDriverId;List<Map<String,dynamic>> reportRows=[];String reportDate='${baghdadNow().year.toString().padLeft(4,'0')}-${baghdadNow().month.toString().padLeft(2,'0')}-${baghdadNow().day.toString().padLeft(2,'0')}';bool reportLoading=false;String? reportError;
+ List<dynamic> drivers=[],locations=[],zones=[],shiftRequests=[],roadReports=[];final Set<String> reviewingShiftRequests={};Map<String,double> distances={};Timer? timer;io.Socket? socket;int tab=0;bool loading=false;String? error;String driverSearch='';String driverFilter='all';String? focusDriverId;List<Map<String,dynamic>> reportRows=[];String reportDate='${baghdadNow().year.toString().padLeft(4,'0')}-${baghdadNow().month.toString().padLeft(2,'0')}-${baghdadNow().day.toString().padLeft(2,'0')}';bool reportLoading=false;String? reportError;
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);load();timer=Timer.periodic(const Duration(seconds:5),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('message:new',(_){SystemSound.play(SystemSoundType.alert);});socket!.on('road-report:new',(_){loadRoadReports();});socket!.on('road-report:confirmed',(_){loadRoadReports();});socket!.on('road-report:closed',(_){loadRoadReports();});socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.on('geofence:alert',(v){if(!mounted)return;ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor:Colors.deepOrange,content:Text('تنبيه منطقة جغرافية: خرج السائق ${v['fullName']??''} من النطاق المحدد')));});socket!.connect();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){socket?.connect();load();}}
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);timer?.cancel();socket?.dispose();super.dispose();}
@@ -480,7 +480,22 @@ class _ManagerState extends State<ManagerPage> with WidgetsBindingObserver{
   try{await Api.call('POST','/messages',{'recipientId':d['id'],'body':choice});if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال التنبيه وسيصدر صوت لدى السائق إذا لم يكتم التنبيهات')));}
   catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
  }
- Future<void> reviewShiftRequest(dynamic r,bool approve)async{try{await Api.call('PATCH','/shift/request/${r['id']}',{'decision':approve?'approved':'rejected'});if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(approve?'تمت الموافقة على طلب الدوام':'تم رفض طلب الدوام')));await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
+ Future<void> reviewShiftRequest(dynamic r,bool approve)async{
+  final id=(r['id']??'').toString();
+  if(id.isEmpty||!reviewingShiftRequests.add(id))return;
+  if(mounted)setState((){});
+  try{
+   await Api.call('PATCH','/shift/request/$id',{'decision':approve?'approved':'rejected'});
+   if(!mounted)return;
+   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(approve?'تمت الموافقة على طلب الدوام':'تم رفض طلب الدوام')));
+   await load();
+  }catch(e){
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر مراجعة الطلب: ${e.toString().replaceFirst('Exception: ','')}')));
+  }finally{
+   reviewingShiftRequests.remove(id);
+   if(mounted)setState((){});
+  }
+ }
 addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
  Future<void> driverWorkSettings() async {
@@ -560,7 +575,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
    const SizedBox(height:8),Wrap(spacing:8,children:[ChoiceChip(label:const Text('الكل'),selected:driverFilter=='all',onSelected:(_)=>setState(()=>driverFilter='all')),ChoiceChip(label:const Text('نشط'),selected:driverFilter=='active',onSelected:(_)=>setState(()=>driverFilter='active')),ChoiceChip(label:const Text('بدون تحديث'),selected:driverFilter=='stale',onSelected:(_)=>setState(()=>driverFilter='stale'))]),
    if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
    ...drivers.where((d){final name=(d['full_name']??d['fullName']??'').toString().toLowerCase();final loc=locations.where((l)=>l['driver_id'].toString()==d['id'].toString()).toList();final fresh=d['active']==true&&loc.isNotEmpty&&locationIsFresh(loc.first);final q=driverSearch.trim().toLowerCase();return name.contains(q)&&(driverFilter=='all'||(driverFilter=='active'?d['active']==true&&fresh:!fresh));}).take(6).map((d){final loc=locations.where((l)=>l['driver_id'].toString()==d['id'].toString()).toList();return locationTile(loc.isNotEmpty?loc.first:{'driver_id':d['id'],'full_name':d['full_name']??d['fullName']});}),
-    if(shiftRequests.isNotEmpty) ...[const SizedBox(height:18),const Text('طلبات الدوام بانتظار الموافقة',textAlign:TextAlign.right,style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy)),...shiftRequests.map((r)=>Card(color:Theme.of(context).colorScheme.surface,child:ListTile(title:Text((r['driver_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text(DateFormatHelper.dateTime(baghdadDateTime(r['requested_start_at'])!)+' – '+DateFormatHelper.dateTime(baghdadDateTime(r['requested_end_at'])!),textAlign:TextAlign.right),trailing:Wrap(spacing:2,children:[IconButton(tooltip:'رفض',onPressed:()=>reviewShiftRequest(r,false),icon:const Icon(Icons.close,color:Colors.red)),IconButton(tooltip:'موافقة',onPressed:()=>reviewShiftRequest(r,true),icon:const Icon(Icons.check_circle,color:Colors.green))]))))]
+    if(shiftRequests.isNotEmpty) ...[const SizedBox(height:18),const Text('طلبات الدوام بانتظار الموافقة',textAlign:TextAlign.right,style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:navy)),...shiftRequests.map((r)=>Card(color:Theme.of(context).colorScheme.surface,child:ListTile(title:Text((r['driver_name']??'سائق').toString(),textAlign:TextAlign.right),subtitle:Text(DateFormatHelper.dateTime(baghdadDateTime(r['requested_start_at'])!)+' – '+DateFormatHelper.dateTime(baghdadDateTime(r['requested_end_at'])!),textAlign:TextAlign.right),trailing:Wrap(spacing:2,children:[IconButton(tooltip:'رفض',onPressed:reviewingShiftRequests.contains((r['id']??'').toString())?null:()=>reviewShiftRequest(r,false),icon:const Icon(Icons.close,color:Colors.red)),IconButton(tooltip:'موافقة',onPressed:reviewingShiftRequests.contains((r['id']??'').toString())?null:()=>reviewShiftRequest(r,true),icon:const Icon(Icons.check_circle,color:Colors.green))]))))]
   ]));
  }
  Widget stat(String t,String v,IconData i,Color color)=>Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(17)),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Icon(i,color:color,size:25),Text(v,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w900,color:navy)),Text(t,style:const TextStyle(color:Colors.black54,fontSize:12))]));
@@ -1244,14 +1259,28 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _onCallAnswer(dynamic payload) async {
   if(payload?['senderId']?.toString()!=_peerId?.toString()||peer==null)return;
-  final sdp=payload['sdp'];
-  await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'],sdp['type']));remoteDescriptionSet=true;
-  for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}pendingRemoteCandidates.clear();
+  try{
+   final sdp=payload?['sdp'];
+   if(sdp is! Map||sdp['sdp']==null||sdp['type']==null)throw Exception('بيانات الرد على المكالمة غير مكتملة');
+   await peer!.setRemoteDescription(RTCSessionDescription(sdp['sdp'].toString(),sdp['type'].toString()));
+   remoteDescriptionSet=true;
+   for(final candidate in pendingRemoteCandidates){await peer!.addCandidate(candidate);}
+   pendingRemoteCandidates.clear();
+  }catch(e){
+   debugPrint('TRKE1 call answer error: $e');
+   await _closeCall(notify:false);
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إكمال المكالمة. تحقق من الشبكة وأذونات الميكروفون.')));
+  }
  }
  Future<void> _onRemoteIce(dynamic payload) async {
   if(payload?['senderId']?.toString()!=_peerId?.toString())return;
-  final c=payload['candidate'];
-  if(c!=null){final candidate=RTCIceCandidate(c['candidate'],c['sdpMid'],c['sdpMLineIndex']);if(peer!=null&&remoteDescriptionSet)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);}
+  try{
+   final c=payload?['candidate'];
+   if(c is Map&&c['candidate']!=null){
+    final candidate=RTCIceCandidate(c['candidate'].toString(),c['sdpMid']?.toString(),c['sdpMLineIndex'] is num?(c['sdpMLineIndex'] as num).toInt():null);
+    if(peer!=null&&remoteDescriptionSet)await peer!.addCandidate(candidate);else pendingRemoteCandidates.add(candidate);
+   }
+  }catch(e){debugPrint('TRKE1 remote ICE candidate error: $e');}
  }
  Future<void> _closeCall({bool notify=true}) async {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});

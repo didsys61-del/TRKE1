@@ -26,8 +26,8 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const String trke1Version = '1.7.11';
-const int trke1BuildNumber = 31;
+const String trke1Version = '1.7.12';
+const int trke1BuildNumber = 32;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -74,7 +74,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
  ui.DartPluginRegistrant.ensureInitialized();
  final notifications=FlutterLocalNotificationsPlugin();
  await notifications.initialize(const InitializationSettings(android:AndroidInitializationSettings('@mipmap/ic_launcher')));
- const alertChannel=AndroidNotificationChannel('trke1_alerts','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
+ const alertChannel=AndroidNotificationChannel('trke1_alerts_v2','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
  await notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(alertChannel);
  Timer? timer;
  bool sending=false;
@@ -105,7 +105,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
        final recipient=int.tryParse((message['recipient_id']??'').toString());
        if(id>last&&recipient==userId&&message['read_at']==null){
         final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
-        await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, const NotificationDetails(android:AndroidNotificationDetails('trke1_alerts','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:true)));
+        await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, const NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:true)));
        }
       }
       if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
@@ -173,7 +173,7 @@ Future<void> _initializeOptionalServices() async {
       importance: Importance.low,
     );
     const alertChannel = AndroidNotificationChannel(
-      'trke1_alerts',
+      'trke1_alerts_v2',
       'تنبيهات TRKE1',
       description: 'تنبيهات الإدارة والرسائل المهمة للسائق',
       importance: Importance.max,

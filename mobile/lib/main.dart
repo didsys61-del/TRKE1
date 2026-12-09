@@ -1185,7 +1185,10 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _createPeer() async {
   final cfg=await _iceConfig();
-  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;
+  if(cfg['turnConfigured']!=true) debugPrint('TRKE1 calling: TURN relay is not configured; some mobile networks may block peer-to-peer audio.');
+  final servers=List<Map<String,dynamic>>.from(cfg['iceServers']??[]);
+  if(servers.isEmpty) throw Exception('خوادم الاتصال غير متاحة حالياً');
+  peer=await createPeerConnection({'iceServers':servers,'iceCandidatePoolSize':10});remoteDescriptionSet=false;
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
   await Helper.setSpeakerphoneOn(true);
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
@@ -1245,6 +1248,7 @@ class _ChatPageState extends State<ChatPage> {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
   localStream=null;peer=null;remoteDescriptionSet=false;pendingRemoteCandidates.clear();
+  try { await Helper.setSpeakerphoneOn(false); await Helper.clearAndroidCommunicationDevice(); } catch (_) {}
   if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
  }
  @override Widget build(BuildContext context) {

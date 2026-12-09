@@ -351,7 +351,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           test -n "$APKSIGNER" && test -n "$AAPT"
           KEY_FP="$(keytool -list -v -keystore android/app/trke1-release.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_STORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
-          APK_FP="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          APK_FP="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | grep -i 'SHA-256 digest' | head -n 1 | sed 's/.*[Ss][Hh][Aa]-256 digest:[[:space:]]*//' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
           echo "Configured release keystore certificate SHA-256: $KEY_FP"
           echo "Built APK signer certificate SHA-256: $APK_FP"
           if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then

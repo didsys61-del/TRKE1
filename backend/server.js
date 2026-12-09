@@ -130,8 +130,8 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.14",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 34),
+  version: process.env.APP_LATEST_VERSION || "1.7.15",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 35),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
   releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة بلاغات الطريق المجتمعية ومزامنتها على خريطتي المدير والموظف، مع تحسينات عامة."

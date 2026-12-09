@@ -1,7 +1,7 @@
 name: trke1
 description: Delivery fleet tracking app
 publish_to: "none"
-version: 1.7.11+31
+version: 1.7.12+32
 environment:
   sdk: ">=3.4.0 <4.0.0"
 dependencies:

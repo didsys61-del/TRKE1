@@ -193,6 +193,66 @@ jobs:
           print("OneSignal 5.6.5 startup compatibility rules are ready for the release build.")
           print("Building TRKE1 version 1.7.12+32.")
           PY
+      - name: Enforce and verify the release signing configuration
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file not found")
+          source = gradle.read_text()
+
+          build_types = re.search(r"\\bbuildTypes\\s*\\{", source)
+          if not build_types:
+              raise SystemExit("Could not locate buildTypes block")
+          release = re.search(r"\\brelease\\s*\\{", source[build_types.end():])
+          if not release:
+              raise SystemExit("Could not locate release build type")
+          opening = build_types.end() + release.end()
+          depth, closing = 1, opening
+          while closing < len(source) and depth:
+              if source[closing] == "{":
+                  depth += 1
+              elif source[closing] == "}":
+                  depth -= 1
+              closing += 1
+          if depth:
+              raise SystemExit("Could not parse release build type block")
+
+          block = source[opening:closing - 1]
+          if gradle.suffix == ".kts":
+              if 'create("trke1Release")' not in source:
+                  raise SystemExit("TRKE1 release signing config declaration is missing")
+              block = re.sub(r"(?m)^\\s*signingConfig\\s*=.*(?:\\n|$)", "", block)
+              block = '\\n            signingConfig = signingConfigs.getByName("trke1Release")\\n' + block
+          else:
+              if "trke1Release {" not in source:
+                  raise SystemExit("TRKE1 release signing config declaration is missing")
+              block = re.sub(r"(?m)^\\s*signingConfig\\s+.*(?:\\n|$)", "", block)
+              block = "\\n            signingConfig signingConfigs.trke1Release\\n" + block
+
+          source = source[:opening] + block + source[closing - 1:]
+          gradle.write_text(source)
+          print("Forced the release build type to use the persistent TRKE1 signing key.")
+
+          PY
+          cd android
+          REPORT="$(./gradlew :app:signingReport --console=plain)"
+          printf '%s\\n' "$REPORT"
+          RELEASE_REPORT="$(printf '%s\\n' "$REPORT" | awk '/Variant: release/{show=1; print; next} show && /Variant:/{exit} show{print}')"
+          echo "$RELEASE_REPORT" | grep -F "trke1-release.jks" >/dev/null || {
+            echo "Release signing report does not point to trke1-release.jks."
+            exit 1
+          }
+          echo "$RELEASE_REPORT" | grep -F "$ANDROID_KEY_ALIAS" >/dev/null || {
+            echo "Release signing report does not show the configured TRKE1 key alias."
+            exit 1
+          }
       - name: Add location permissions
         run: |
           python3 - <<'PY'

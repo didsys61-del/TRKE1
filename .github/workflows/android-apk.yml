@@ -34,6 +34,7 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android .
       - name: Configure persistent Android release signing when credentials are available
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -46,6 +47,7 @@ jobs:
           required = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "ANDROID_STORE_PASSWORD"]
           if not all(os.environ.get(name) for name in required):
               print("WARNING: Android signing secrets are incomplete; this APK will use the temporary CI debug certificate and cannot update an existing differently-signed installation.")
+              Path(os.environ["GITHUB_OUTPUT"]).write_text("configured=false\\n")
               raise SystemExit(0)
           Path("android/app/trke1-release.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"], validate=True))
           candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
@@ -85,6 +87,8 @@ jobs:
                   source = source.replace("    release {", "    release {" + chr(10) + "            signingConfig signingConfigs.trke1Release", 1)
           gradle.write_text(source)
           print("Configured persistent TRKE1 release signing.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("configured=true\\n")
           PY
       - name: Enable Android core library desugaring
         run: |
@@ -279,7 +283,7 @@ jobs:
           name: TRKE1-android-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Publish versioned APK release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.7.11' }}

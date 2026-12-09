@@ -195,7 +195,7 @@ jobs:
           PY
       - name: Enforce and verify the release signing configuration
         env:
-          ANDROID_KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           python3 - <<'PY'
           import re

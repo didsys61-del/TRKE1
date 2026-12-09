@@ -231,14 +231,12 @@ jobs:
               raise SystemExit("Could not parse release build type block")
 
           block = source[opening:closing - 1]
-          if gradle.suffix == ".kts":
-              if 'create("trke1Release")' not in source:
-                  raise SystemExit("TRKE1 release signing config declaration is missing")
+          if "signingConfigs" not in source or "trke1Release" not in source:
+              raise SystemExit("TRKE1 release signing config declaration is missing")
+          if gradle.name.endswith(".gradle.kts"):
               block = re.sub(r"(?m)^\s*signingConfig\s*=.*(?:\n|$)", "", block)
               block = '\n            signingConfig = signingConfigs.getByName("trke1Release")\n' + block
           else:
-              if "trke1Release {" not in source:
-                  raise SystemExit("TRKE1 release signing config declaration is missing")
               block = re.sub(r"(?m)^\s*signingConfig\s+.*(?:\n|$)", "", block)
               block = "\n            signingConfig signingConfigs.trke1Release\n" + block
 

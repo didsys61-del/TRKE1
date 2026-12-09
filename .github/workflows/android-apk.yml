@@ -47,7 +47,7 @@ jobs:
           required = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "ANDROID_STORE_PASSWORD"]
           if not all(os.environ.get(name) for name in required):
               print("WARNING: Android signing secrets are incomplete; this APK will use the temporary CI debug certificate and cannot update an existing differently-signed installation.")
-              Path(os.environ["GITHUB_OUTPUT"]).write_text("configured=false\\n")
+              Path(os.environ["GITHUB_OUTPUT"]).write_text("configured=false\n")
               raise SystemExit(0)
           Path("android/app/trke1-release.jks").write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"], validate=True))
           candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
@@ -88,7 +88,7 @@ jobs:
           gradle.write_text(source)
           print("Configured persistent TRKE1 release signing.")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("configured=true\\n")
+              output.write("configured=true\n")
           PY
       - name: Enable Android core library desugaring
         run: |

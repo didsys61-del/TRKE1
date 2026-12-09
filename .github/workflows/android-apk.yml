@@ -216,10 +216,10 @@ jobs:
               raise SystemExit("Persistent TRKE1 release keystore file is missing")
           if not re.search(r"trke1Release", source):
               raise SystemExit("TRKE1 release signing config declaration is missing")
-          build_types = re.search(r"\\bbuildTypes\\s*\\{", source)
+          build_types = re.search(r"\bbuildTypes\s*\{", source)
           if not build_types:
               raise SystemExit("Could not locate buildTypes block")
-          release = re.search(r"\\brelease\\s*\\{", source[build_types.end():])
+          release = re.search(r"\brelease\s*\{", source[build_types.end():])
           if not release:
               raise SystemExit("Could not locate release build type")
           opening = build_types.end() + release.end()

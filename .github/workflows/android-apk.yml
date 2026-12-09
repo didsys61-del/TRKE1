@@ -240,7 +240,7 @@ jobs:
               raise SystemExit("Release build type is not assigned to the persistent TRKE1 signing config")
           if not __import__("os").environ.get("ANDROID_KEY_ALIAS"):
               raise SystemExit("ANDROID_KEY_ALIAS secret is unavailable to the verification step")
-          print("Release signing configuration and keystore file are present. Gradle signingReport is intentionally skipped; the actual APK build and certificate check are authoritative.")
+          print("Release signing configuration and keystore file are present. Gradle signingReport is skipped; the actual APK build and certificate check are authoritative.")
           PY
       - name: Add location permissions
         run: |

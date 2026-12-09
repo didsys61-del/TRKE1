@@ -20,13 +20,15 @@ import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const String trke1Version = '1.7.9';
-const int trke1BuildNumber = 29;
+// Release 1.7.13: manager alert tone and per-device notification controls.
+const String trke1Version = '1.7.13';
+const int trke1BuildNumber = 33;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -73,7 +75,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
  ui.DartPluginRegistrant.ensureInitialized();
  final notifications=FlutterLocalNotificationsPlugin();
  await notifications.initialize(const InitializationSettings(android:AndroidInitializationSettings('@mipmap/ic_launcher')));
- const alertChannel=AndroidNotificationChannel('trke1_alerts','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
+ const alertChannel=AndroidNotificationChannel('trke1_alerts_v2','تنبيهات TRKE1',description:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,playSound:true);
  await notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(alertChannel);
  Timer? timer;
  bool sending=false;
@@ -104,7 +106,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
        final recipient=int.tryParse((message['recipient_id']??'').toString());
        if(id>last&&recipient==userId&&message['read_at']==null){
         final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
-        await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, const NotificationDetails(android:AndroidNotificationDetails('trke1_alerts','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:true)));
+        if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
        }
       }
       if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
@@ -172,7 +174,7 @@ Future<void> _initializeOptionalServices() async {
       importance: Importance.low,
     );
     const alertChannel = AndroidNotificationChannel(
-      'trke1_alerts',
+      'trke1_alerts_v2',
       'تنبيهات TRKE1',
       description: 'تنبيهات الإدارة والرسائل المهمة للسائق',
       importance: Importance.max,
@@ -222,6 +224,9 @@ class StartupGate extends StatefulWidget {
 class _StartupGateState extends State<StartupGate> {
   Widget? _destination;
   bool _loading = true;
+  bool _downloadingUpdate = false;
+  double _downloadProgress = 0;
+  String? _updateDownloadError;
 
   @override
   void initState() {
@@ -260,6 +265,7 @@ class _StartupGateState extends State<StartupGate> {
               const Duration(seconds: 12),
             );
             Api.user = Map<String, dynamic>.from(me['user']);
+            await OneSignalService.setIdentity(Api.user!);
             destination = Api.user!['role'] == 'manager'
                 ? const ManagerPage()
                 : const DriverPage();
@@ -287,11 +293,51 @@ class _StartupGateState extends State<StartupGate> {
     });
   }
 
+  Future<void> _downloadAndInstallUpdate(String downloadUrl, int remoteBuild, StateSetter setDialogState) async {
+    final client = http.Client();
+    setDialogState(() {
+      _downloadingUpdate = true;
+      _downloadProgress = 0;
+      _updateDownloadError = null;
+    });
+    try {
+      final response = await client.send(http.Request('GET', Uri.parse(downloadUrl))).timeout(const Duration(minutes: 2));
+      if (response.statusCode != 200) throw Exception('تعذر تنزيل التحديث (HTTP \${response.statusCode})');
+      final totalBytes = response.contentLength ?? 0;
+      final directory = await getApplicationSupportDirectory();
+      final apkFile = File('\${directory.path}/trke1-update-$remoteBuild.apk');
+      if (await apkFile.exists()) await apkFile.delete();
+      final sink = apkFile.openWrite();
+      var receivedBytes = 0;
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          if (totalBytes > 0) setDialogState(() => _downloadProgress = (receivedBytes / totalBytes).clamp(0.0, 1.0));
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (receivedBytes < 1024) throw Exception('ملف التحديث غير مكتمل أو غير صالح.');
+      final header = await apkFile.openRead(0, 4).fold<List<int>>(<int>[], (bytes, chunk) => bytes..addAll(chunk));
+      if (header.length < 4 || header[0] != 0x50 || header[1] != 0x4b) {
+        await apkFile.delete();
+        throw Exception('الملف الذي تم تنزيله ليس ملف APK صالحاً.');
+      }
+      setDialogState(() => _downloadProgress = 1);
+      await OpenFilex.open(apkFile.path, type: 'application/vnd.android.package-archive');
+    } catch (error) {
+      setDialogState(() => _updateDownloadError = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      client.close();
+      setDialogState(() => _downloadingUpdate = false);
+    }
+  }
+
   Future<void> _checkForUpdate() async {
     try {
-      final response = await http.get(
-        Uri.parse('$apiBase/app/version'),
-      ).timeout(const Duration(seconds: 8));
+      final response = await http.get(Uri.parse('$apiBase/app/version')).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200 || !mounted) return;
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final remoteVersion = (data['version'] ?? '').toString();
@@ -314,32 +360,41 @@ class _StartupGateState extends State<StartupGate> {
       final force = data['forceUpdate'] == true;
       await showDialog<void>(
         context: context,
-        barrierDismissible: !force,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
-          content: Text(
-            'الإصدار الحالي: $trke1Version\n'
-            'الإصدار الجديد: $remoteVersion\n'
-            '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
-            textAlign: TextAlign.right,
-          ),
-          actions: [
-            if (!force)
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('لاحقاً'),
-              ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                launchUrl(
-                  Uri.parse(downloadUrl),
-                  mode: LaunchMode.externalApplication,
-                );
-              },
-              child: const Text('التحديث الآن'),
+        barrierDismissible: !force && !_downloadingUpdate,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => PopScope(canPop: !_downloadingUpdate && !force, child: AlertDialog(
+            icon: const Icon(Icons.system_update_alt, size: 34),
+            title: const Text('يتوفر تحديث جديد لتطبيق TRKE1'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'الإصدار الحالي: $trke1Version\n'
+                  'الإصدار الجديد: $remoteVersion\n'
+                  '${data['releaseNotes'] ?? 'يتضمن التحديث تحسينات وإصلاحات.'}',
+                  textAlign: TextAlign.right,
+                ),
+                if (_downloadingUpdate) ...[
+                  const SizedBox(height: 18),
+                  LinearProgressIndicator(value: _downloadProgress > 0 ? _downloadProgress : null),
+                  const SizedBox(height: 8),
+                  Text(_downloadProgress > 0 ? 'جارٍ تنزيل التحديث: ${(_downloadProgress * 100).round()}%' : 'جارٍ الاتصال وتنزيل التحديث...'),
+                ],
+                if (_updateDownloadError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_updateDownloadError!, style: TextStyle(color: Theme.of(context).colorScheme.error), textAlign: TextAlign.center),
+                ],
+              ],
             ),
-          ],
+            actions: [
+              if (!force) TextButton(onPressed: _downloadingUpdate ? null : () => Navigator.pop(dialogContext), child: const Text('لاحقاً')),
+              FilledButton.icon(
+                onPressed: _downloadingUpdate ? null : () => _downloadAndInstallUpdate(downloadUrl, remoteBuild, setDialogState),
+                icon: const Icon(Icons.download),
+                label: Text(_downloadingUpdate ? 'جارٍ التنزيل...' : 'تنزيل وتثبيت التحديث'),
+              ),
+            ],
+          )),
         ),
       );
     } catch (error) {
@@ -373,7 +428,7 @@ class Api{
   final b=jsonDecode(r.body) as Map<String,dynamic>;if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب');return b;
  }
 }
-Future<void> logout(BuildContext c) async {Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
+Future<void> logout(BuildContext c) async {await OneSignalService.clearIdentity();Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
 Future<void> manageBiometrics(BuildContext c) async {
  try{
   if(!await localAuth.isDeviceSupported()||!await localAuth.canCheckBiometrics){if(c.mounted)ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content:Text('هذا الهاتف لا يوفر بصمة أو تعرفاً حيوياً متاحاً للتطبيق.')));return;}
@@ -389,7 +444,7 @@ class _LoginState extends State<LoginPage>{
  bool savedBiometric=false;
  @override void initState(){super.initState();secureStore.read(key:'trke1_session_token').then((v){if(mounted)setState(()=>savedBiometric=v!=null);});}
  final u=TextEditingController(),p=TextEditingController();bool busy=false,hide=true;String? error;
- Future<void> login()async{setState(()=>{busy=true,error=null});try{final d=await Api.call('POST','/auth/login',{'username':u.text.trim(),'password':p.text});Api.token=d['token'];Api.user=Map<String,dynamic>.from(d['user']);await secureStore.write(key:'trke1_session_token',value:Api.token);if(!mounted)return;
+ Future<void> login()async{setState(()=>{busy=true,error=null});try{final d=await Api.call('POST','/auth/login',{'username':u.text.trim(),'password':p.text});Api.token=d['token'];Api.user=Map<String,dynamic>.from(d['user']);await OneSignalService.setIdentity(Api.user!);await secureStore.write(key:'trke1_session_token',value:Api.token);if(!mounted)return;
  final enable=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('تفعيل الدخول بالبصمة أو الوجه؟'),content:const Text('يمكنك فتح TRKE1 لاحقاً ببصمة الإصبع أو التعرف على الوجه بدلاً من كتابة كلمة المرور. الميزة اختيارية ويمكن إيقافها من إعدادات الدخول.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('ليس الآن')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('تفعيل'))]));
  if(enable==true)await manageBiometrics(context);
  if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
@@ -401,7 +456,7 @@ class _LoginState extends State<LoginPage>{
  TextField(controller:u,textAlign:TextAlign.right,decoration:InputDecoration(labelText:'اسم المستخدم',prefixIcon:const Icon(Icons.person_outline),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
  const SizedBox(height:13),TextField(controller:p,obscureText:hide,textAlign:TextAlign.right,onSubmitted:(_)=>login(),decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock_outline),suffixIcon:IconButton(onPressed:()=>setState(()=>hide=!hide),icon:Icon(hide?Icons.visibility:Icons.visibility_off)),filled:true,fillColor:pale,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
  if(error!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),const SizedBox(height:18),SizedBox(height:52,child:FilledButton(style:FilledButton.styleFrom(backgroundColor:orange,foregroundColor:navy),onPressed:busy?null:login,child:busy?const CircularProgressIndicator():const Text('تسجيل الدخول',style:TextStyle(fontWeight:FontWeight.bold,fontSize:16)))),
- if(savedBiometric)Padding(padding:const EdgeInsets.only(top:10),child:OutlinedButton.icon(onPressed:busy?null:()async{try{final ok=await localAuth.authenticate(localizedReason:'افتح حسابك في TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));if(!ok)return;final token=await secureStore.read(key:'trke1_session_token');if(token==null)return;Api.token=token;final me=await Api.call('GET','/me');Api.user=Map<String,dynamic>.from(me['user']);if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(_){if(mounted)setState(()=>error='تعذر الدخول بالبصمة، استخدم كلمة المرور.');}},icon:const Icon(Icons.fingerprint),label:const Text('الدخول بالبصمة أو الوجه')))
+ if(savedBiometric)Padding(padding:const EdgeInsets.only(top:10),child:OutlinedButton.icon(onPressed:busy?null:()async{try{final ok=await localAuth.authenticate(localizedReason:'افتح حسابك في TRKE1',options:const AuthenticationOptions(biometricOnly:true,stickyAuth:true));if(!ok)return;final token=await secureStore.read(key:'trke1_session_token');if(token==null)return;Api.token=token;final me=await Api.call('GET','/me');Api.user=Map<String,dynamic>.from(me['user']);await OneSignalService.setIdentity(Api.user!);if(!mounted)return;Navigator.pushReplacement(context,MaterialPageRoute(builder:(_)=>Api.user!['role']=='manager'?const ManagerPage():const DriverPage()));}catch(_){if(mounted)setState(()=>error='تعذر الدخول بالبصمة، استخدم كلمة المرور.');}},icon:const Icon(Icons.fingerprint),label:const Text('الدخول بالبصمة أو الوجه')))
  ])),const SizedBox(height:24),const Text('تتبّع • أدر • طوّر عملك',style:TextStyle(color:Colors.white70))
  ])))))));
 }
@@ -464,7 +519,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
  }
 
-  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي') ]));}
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage(),const AdminBroadcastPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي'),NavigationDestination(icon:Icon(Icons.campaign_outlined),label:'التنبيهات') ]));}
  Future<void> showDriverDetails(dynamic d,{dynamic location})async{
   final matches=locations.where((l)=>l['driver_id'].toString()==d['id'].toString()).toList();
   final found=location??(matches.isEmpty?null:matches.first);
@@ -805,6 +860,70 @@ class _AIManagerPageState extends State<AIManagerPage> {
  ]));
 }
 
+
+class AdminBroadcastPage extends StatefulWidget {
+ const AdminBroadcastPage({super.key});
+ @override State<AdminBroadcastPage> createState()=>_AdminBroadcastPageState();
+}
+class _AdminBroadcastPageState extends State<AdminBroadcastPage> {
+ final titleController=TextEditingController();
+ final bodyController=TextEditingController();
+ String kind='warning';
+ String tone='alert';
+ bool sending=false;
+ String? error;
+ String get defaultTitle=>kind=='weather'?'تنبيه جوي من الإدارة':kind=='notice'?'تنويه من الإدارة':'تحذير إداري مهم';
+ @override void dispose(){titleController.dispose();bodyController.dispose();super.dispose();}
+ Future<void> sendBroadcast()async{
+  final body=bodyController.text.trim();
+  final title=titleController.text.trim().isEmpty?defaultTitle:titleController.text.trim();
+  if(body.isEmpty){setState(()=>error='اكتب نص التنبيه قبل الإرسال.');return;}
+  final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+   title:const Text('تأكيد إرسال التنبيه'),
+   content:Text('سيتم إرسال «$title» إلى جميع السائقين النشطين الذين فعّلوا إشعارات TRKE1. هل تريد المتابعة؟',textAlign:TextAlign.right),
+   actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),FilledButton.icon(onPressed:()=>Navigator.pop(ctx,true),icon:const Icon(Icons.send),label:const Text('إرسال للجميع'))]
+  ));
+  if(confirmed!=true||!mounted)return;
+  setState(()=>{sending=true,error=null});
+  try{
+   final result=await Api.call('POST','/admin/notifications',{'type':kind,'title':title,'body':body,'tone':tone});
+   if(!mounted)return;
+   final recipients=result['recipients'];
+   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إرسال التنبيه إلى ${recipients??'المشتركين'} من السائقين')));
+   bodyController.clear();titleController.clear();
+  }catch(e){if(mounted)setState(()=>error=e.toString().replaceFirst('Exception: ',''));}
+  finally{if(mounted)setState(()=>sending=false);}
+ }
+ @override Widget build(BuildContext context)=>Scaffold(
+  appBar:AppBar(title:const Text('تنبيهات الإدارة للسائقين')),
+  body:ListView(padding:const EdgeInsets.all(16),children:[
+   Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    const Row(children:[Icon(Icons.campaign,color:orange,size:28),SizedBox(width:8),Expanded(child:Text('رسالة جماعية إلى السائقين',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)))]),
+    const SizedBox(height:8),
+    const Text('أرسل تحذيراً عاجلاً أو تنويهاً إدارياً أو تنبيهاً عن الأمطار والضباب والرياح وحالة الطرق. لا تُرسل إلا المعلومات المؤكدة.',textAlign:TextAlign.right,style:TextStyle(color:Colors.black54,fontSize:12)),
+    const SizedBox(height:16),
+    DropdownButtonFormField<String>(value:kind,decoration:const InputDecoration(labelText:'نوع التنبيه',border:OutlineInputBorder()),items:const [
+     DropdownMenuItem(value:'warning',child:Text('تحذير عاجل')),
+     DropdownMenuItem(value:'notice',child:Text('تنويه إداري')),
+     DropdownMenuItem(value:'weather',child:Text('تنبيه الطقس والطرق'))
+    ],onChanged:sending?null:(v)=>setState(()=>kind=v??'warning')),
+    const SizedBox(height:12),
+    TextField(controller:titleController,maxLength:100,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'عنوان الإشعار (اختياري)',border:OutlineInputBorder())),
+    const SizedBox(height:12),
+    DropdownButtonFormField<String>(value:tone,decoration:const InputDecoration(labelText:'صوت التنبيه للمستلمين عند فتح التطبيق',border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'alert',child:Text('نغمة واضحة')),DropdownMenuItem(value:'click',child:Text('نغمة هادئة'))],onChanged:sending?null:(v)=>setState(()=>tone=v??'alert')),
+    const SizedBox(height:8),
+    OutlinedButton.icon(onPressed:()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert),icon:const Icon(Icons.volume_up),label:const Text('تجربة النغمة المختارة')),
+    const SizedBox(height:8),
+    TextField(controller:bodyController,minLines:4,maxLines:7,maxLength:1500,textAlign:TextAlign.right,decoration:const InputDecoration(labelText:'نص التنبيه',hintText:'مثال: بسبب الأمطار يرجى تخفيف السرعة وترك مسافة أمان...',alignLabelWithHint:true,border:OutlineInputBorder())),
+    if(error!=null)Padding(padding:const EdgeInsets.only(bottom:10),child:Text(error!,textAlign:TextAlign.right,style:const TextStyle(color:Colors.red))),
+    FilledButton.icon(onPressed:sending?null:sendBroadcast,icon:sending?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.notifications_active),label:Text(sending?'جارٍ إرسال الإشعار...':'إرسال إلى جميع السائقين'),style:FilledButton.styleFrom(backgroundColor:kind=='warning'?Colors.deepOrange:blue,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:14)))
+   ]))),
+   const SizedBox(height:10),
+   const ListTile(leading:Icon(Icons.info_outline,color:blue),title:Text('ملاحظة مهمة',textAlign:TextAlign.right),subtitle:Text('يصل الإشعار إلى أجهزة السائقين التي سمحت بإشعارات التطبيق. سيُحدّث التطبيق وسمّ دور المستخدم تلقائياً بعد تسجيل الدخول إلى النسخة الجديدة.',textAlign:TextAlign.right))
+  ])
+ );
+}
+
 class MessageContactsPage extends StatefulWidget {
   const MessageContactsPage({super.key});
   @override
@@ -815,11 +934,28 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
   List<dynamic> contacts = [];
   bool loading = true;
   String? error;
+  Timer? refreshTimer;
+  io.Socket? inboxSocket;
 
   @override
   void initState() {
     super.initState();
     loadContacts();
+    refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) => loadContacts());
+    inboxSocket = io.io(apiBase, io.OptionBuilder()
+        .setTransports(['websocket'])
+        .setAuth({'token': Api.token})
+        .disableAutoConnect()
+        .build());
+    inboxSocket!.on('message:new', (_) => loadContacts());
+    inboxSocket!.connect();
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    inboxSocket?.dispose();
+    super.dispose();
   }
 
   Future<void> loadContacts() async {
@@ -844,7 +980,7 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('محادثات الموظفين'),
+        title: const Text('محادثات الموظفين والرسائل الواردة'),
         actions: [
           IconButton(
             tooltip: 'تحديث القائمة',
@@ -881,6 +1017,8 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                         final id = contact['id'];
                         final name = (contact['full_name'] ?? 'موظف').toString();
                         final isManager = contact['role'] == 'manager';
+                        final unread = int.tryParse((contact['unread_count'] ?? 0).toString()) ?? 0;
+                        final preview = (contact['last_message'] ?? '').toString();
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor: isManager
@@ -893,12 +1031,23 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                           ),
                           title: Text(name, textAlign: TextAlign.right),
                           subtitle: Text(
-                            isManager ? 'الإدارة' : 'موظف',
+                            unread > 0
+                                ? '$unread رسالة جديدة' + (preview.isNotEmpty ? ' • $preview' : '')
+                                : (preview.isNotEmpty ? preview : (isManager ? 'الإدارة' : 'موظف')),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.right,
                           ),
-                          trailing: const Icon(Icons.chat_bubble_outline),
-                          onTap: () {
-                            Navigator.push(
+                          trailing: unread > 0
+                              ? CircleAvatar(
+                                  radius: 13,
+                                  backgroundColor: Colors.deepOrange,
+                                  child: Text(unread > 99 ? '99+' : '$unread',
+                                      style: const TextStyle(color: Colors.white, fontSize: 10)),
+                                )
+                              : const Icon(Icons.chat_bubble_outline),
+                          onTap: () async {
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => ChatPage(
@@ -907,6 +1056,7 @@ class _MessageContactsPageState extends State<MessageContactsPage> {
                                 ),
                               ),
                             );
+                            if (mounted) loadContacts();
                           },
                         );
                       },
@@ -987,9 +1137,12 @@ class _ChatPageState extends State<ChatPage> {
   setState(()=>sending=true);
   try {
    final signed=await Api.call('POST','/media/presign',{'fileName':fileName,'contentType':contentType,'size':bytes.length});
-   final put=await http.put(Uri.parse(signed['uploadUrl']),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:90));
-   if(put.statusCode<200||put.statusCode>=300)throw Exception('تعذر رفع الملف إلى التخزين');
-   final body='media:'+jsonEncode({'kind':kind,'url':signed['publicUrl'],'name':fileName});
+   final uploadUrl=(signed['uploadUrl']??'').toString();
+   final readUrl=(signed['publicUrl']??'').toString();
+   if(uploadUrl.isEmpty||readUrl.isEmpty)throw Exception('لم يُصدر الخادم روابط تخزين صالحة للمرفق');
+   final put=await http.put(Uri.parse(uploadUrl),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:90));
+   if(put.statusCode<200||put.statusCode>=300)throw Exception('فشل رفع الملف إلى التخزين (HTTP ${put.statusCode})');
+   final body='media:'+jsonEncode({'kind':kind,'url':readUrl,'name':fileName});
    await Api.call('POST','/messages',{'recipientId':widget.otherId,'body':body});
    await load();
   } catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
@@ -1014,7 +1167,7 @@ class _ChatPageState extends State<ChatPage> {
     final bytes=await file.readAsBytes();
     await _uploadMedia(bytes,'voice-${DateTime.now().millisecondsSinceEpoch}.m4a','audio/mp4','audio');
    }else{
-    if(!await recorder.hasPermission())throw Exception('يرجى السماح باستخدام الميكروفون');
+    if(!await recorder.hasPermission())throw Exception('يرجى السماح لتطبيق TRKE1 باستخدام الميكروفون من إعدادات الهاتف');
     final dir=await getTemporaryDirectory();
     final path='${dir.path}/trke1-${DateTime.now().millisecondsSinceEpoch}.m4a';
     await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc,bitRate:64000,sampleRate:24000),path:path);
@@ -1038,8 +1191,12 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _createPeer() async {
   final cfg=await _iceConfig();
-  peer=await createPeerConnection({'iceServers':List<Map<String,dynamic>>.from(cfg['iceServers']??[])});remoteDescriptionSet=false;
+  if(cfg['turnConfigured']!=true) debugPrint('TRKE1 calling: TURN relay is not configured; some mobile networks may block peer-to-peer audio.');
+  final servers=List<Map<String,dynamic>>.from(cfg['iceServers']??[]);
+  if(servers.isEmpty) throw Exception('خوادم الاتصال غير متاحة حالياً');
+  peer=await createPeerConnection({'iceServers':servers,'iceCandidatePoolSize':10});remoteDescriptionSet=false;
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
+  await Helper.setSpeakerphoneOn(true);
   for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
   peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
   peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateFailed)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إنشاء الاتصال. تحقق من خدمة الاتصال والشبكة.')));};
@@ -1057,7 +1214,14 @@ class _ChatPageState extends State<ChatPage> {
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
  }
  void _onIncomingOffer(dynamic payload) {
-  if(!mounted||payload?['senderId']?.toString()!=_peerId?.toString()||callBusy)return;
+  if(!mounted||callBusy)return;
+  final senderId=payload?['senderId'];
+  if(senderId==null)return;
+  if(widget.otherId!=null && senderId.toString()!=widget.otherId.toString())return;
+  if(widget.otherId==null){
+   if(isManager)return;
+   callRecipientId=senderId;
+  }
   setState(()=>incomingCall=payload);
   showDialog(context:context,builder:(_)=>AlertDialog(title:Text('مكالمة واردة من ${widget.otherName}'),content:const Text('هل تريد الرد على المكالمة الصوتية؟'),actions:[TextButton(onPressed:(){Navigator.pop(context);socket?.emit('call:end',{'recipientId':_peerId});setState(()=>incomingCall=null);},child:const Text('رفض')),FilledButton(onPressed:(){Navigator.pop(context);_acceptCall(payload);},child:const Text('رد'))]));
  }
@@ -1090,6 +1254,7 @@ class _ChatPageState extends State<ChatPage> {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
   localStream=null;peer=null;remoteDescriptionSet=false;pendingRemoteCandidates.clear();
+  try { await Helper.setSpeakerphoneOn(false); } catch (_) {}
   if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
  }
  @override Widget build(BuildContext context) {
@@ -1147,7 +1312,7 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
   }catch(_){}
  }
  Future<void> toggleAlertSound()async{final p=await SharedPreferences.getInstance();alertSoundEnabled=!alertSoundEnabled;await p.setBool('driver_alert_sound',alertSoundEnabled);if(mounted){setState((){});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(alertSoundEnabled?'تم تشغيل صوت التنبيهات':'تم كتم صوت التنبيهات')));}}
- Future<void> openSoundSettings()async{final prefs=await SharedPreferences.getInstance();String tone=prefs.getString('driver_alert_tone')??'alert';bool enabled=prefs.getBool('driver_alert_sound')??true;if(!mounted)return;await showModalBottomSheet<void>(context:context,builder:(sheet)=>StatefulBuilder(builder:(ctx,setSheet)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('إعدادات صوت التنبيهات',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),SwitchListTile(value:enabled,title:const Text('تشغيل صوت تنبيهات المدير'),onChanged:(v)async{enabled=v;await prefs.setBool('driver_alert_sound',v);setSheet((){});if(mounted)setState(()=>alertSoundEnabled=v);}),RadioListTile<String>(value:'alert',groupValue:tone,title:const Text('نغمة تنبيه واضحة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),RadioListTile<String>(value:'click',groupValue:tone,title:const Text('نغمة هادئة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),const SizedBox(height:6),FilledButton.icon(onPressed:enabled?()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert):null,icon:const Icon(Icons.volume_up),label:const Text('تجربة الصوت')),const SizedBox(height:6)])))));if(mounted){final p=await SharedPreferences.getInstance();setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);}}
+ Future<void> openSoundSettings()async{final prefs=await SharedPreferences.getInstance();String tone=prefs.getString('driver_alert_tone')??'alert';bool enabled=prefs.getBool('driver_alert_sound')??true;bool notificationsEnabled=prefs.getBool('driver_notifications_enabled')??true;if(!mounted)return;await showModalBottomSheet<void>(context:context,builder:(sheet)=>StatefulBuilder(builder:(ctx,setSheet)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('إعدادات الإشعارات والصوت',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),SwitchListTile(value:notificationsEnabled,title:const Text('استقبال إشعارات الإدارة'),subtitle:const Text('إيقافه يمنع وصول الإشعارات إلى هذا الجهاز'),onChanged:(v)async{notificationsEnabled=v;await prefs.setBool('driver_notifications_enabled',v);if(v){OneSignalService.optIn();}else{OneSignalService.optOut();}setSheet((){});}),SwitchListTile(value:enabled,title:const Text('تشغيل صوت التنبيهات'),onChanged:(v)async{enabled=v;await prefs.setBool('driver_alert_sound',v);setSheet((){});if(mounted)setState(()=>alertSoundEnabled=v);}),RadioListTile<String>(value:'alert',groupValue:tone,title:const Text('نغمة تنبيه واضحة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),RadioListTile<String>(value:'click',groupValue:tone,title:const Text('نغمة هادئة'),onChanged:(v)async{tone=v!;await prefs.setString('driver_alert_tone',tone);setSheet((){});}),const SizedBox(height:6),FilledButton.icon(onPressed:enabled?()=>SystemSound.play(tone=='click'?SystemSoundType.click:SystemSoundType.alert):null,icon:const Icon(Icons.volume_up),label:const Text('تجربة الصوت')),const SizedBox(height:6)])))));if(mounted){final p=await SharedPreferences.getInstance();setState(()=>alertSoundEnabled=p.getBool('driver_alert_sound')??true);}}
  Future<Position?> _getReportPosition()async{
   try{
    var permission=await Geolocator.checkPermission();

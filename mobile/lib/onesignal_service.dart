@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 /// OneSignal integration for TRKE1.
@@ -14,6 +17,10 @@ class OneSignalService {
 
     try {
       OneSignal.initialize(_appId);
+      OneSignal.Notifications.addForegroundWillDisplayListener((event) {
+        // Respect this device's local notification and sound preferences.
+        unawaited(_playForegroundAlert(event.notification.additionalData));
+      });
       _initialized = true;
 
       if (kDebugMode) {
@@ -23,6 +30,18 @@ class OneSignalService {
       // Push setup must never prevent the core tracking app from opening.
       debugPrint('OneSignal initialization failed: $error');
       debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  static Future<void> _playForegroundAlert(Map<String, dynamic>? data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool('driver_notifications_enabled') ?? true)) return;
+      if (!(prefs.getBool('driver_alert_sound') ?? true)) return;
+      final tone = (data?['tone'] ?? 'alert').toString();
+      await SystemSound.play(tone == 'click' ? SystemSoundType.click : SystemSoundType.alert);
+    } catch (error) {
+      debugPrint('TRKE1 foreground notification sound failed: $error');
     }
   }
 
@@ -44,6 +63,25 @@ class OneSignalService {
 
     _subscriptionIdLogged = true;
     debugPrint('OneSignal push subscription registered: $subscriptionId');
+  }
+
+  static Future<void> setIdentity(Map<String, dynamic> user) async {
+    try {
+      await initialize();
+      final id = (user['id'] ?? '').toString().trim();
+      final role = (user['role'] ?? '').toString().trim();
+      if (id.isEmpty || (role != 'driver' && role != 'manager')) return;
+      OneSignal.login(id);
+      OneSignal.User.addTags({'trke1_role': role, 'trke1_active': 'true'});
+    } catch (error, stackTrace) {
+      debugPrint('OneSignal identity sync failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  static Future<void> clearIdentity() async {
+    try { await OneSignal.logout(); }
+    catch (error) { debugPrint('OneSignal logout failed: $error'); }
   }
 
   static Future<bool> requestPermission() async {

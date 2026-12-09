@@ -130,13 +130,87 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.9",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 29),
+  version: process.env.APP_LATEST_VERSION || "1.7.13",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 33),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "تحسينات على بدء تشغيل التطبيق وإصلاحات عامة."
+  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة اختيار نغمة تنبيه من المدير وتحكم الموظف بإشعارات جهازه، مع تحسينات عامة."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
+
+async function sendOneSignalPush(externalIds,title,body,data={}) {
+  const restKey=process.env.ONESIGNAL_REST_API_KEY;
+  if(!restKey || !externalIds.length) return;
+  try {
+    const response=await fetch("https://api.onesignal.com/notifications",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Key "+restKey},
+      body:JSON.stringify({
+        app_id:process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713",
+        headings:{ar:title,en:title},
+        contents:{ar:body,en:body},
+        include_aliases:{external_id:externalIds.map(String)},
+        target_channel:"push",
+        idempotency_key:randomUUID(),
+        priority:10,
+        ttl:86400,
+        data
+      })
+    });
+    if(!response.ok) {
+      const detail=await response.text().catch(()=> "");
+      console.error("OneSignal message push failed",response.status,detail.slice(0,500));
+    }
+  } catch(error) {
+    console.error("OneSignal message push error",error);
+  }
+}
+
+const adminBroadcastLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
+app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, asyncRoute(async(req,res)=>{
+  const type=String(req.body?.type||"warning");
+  const title=String(req.body?.title||"").trim().slice(0,100);
+  const body=String(req.body?.body||"").trim().slice(0,1500);
+  const tone=String(req.body?.tone||"alert");
+  if(!["alert","click"].includes(tone)) return res.status(400).json({error:"نغمة التنبيه غير صالحة"});
+  if(!["warning","notice","weather"].includes(type)) return res.status(400).json({error:"نوع التنبيه غير صالح"});
+  if(!body) return res.status(400).json({error:"اكتب نص التنبيه"});
+  const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
+  const restKey=process.env.ONESIGNAL_REST_API_KEY;
+  if(!restKey) return res.status(503).json({error:"إرسال الإشعارات غير مفعّل على الخادم بعد. أضف مفتاح OneSignal REST API إلى متغيرات Railway باسم ONESIGNAL_REST_API_KEY."});
+  const audience=await pool.query("SELECT id FROM users WHERE role='driver' AND active=TRUE ORDER BY id");
+  const externalIds=audience.rows.map(row=>String(row.id));
+  if(!externalIds.length) return res.status(409).json({error:"لا يوجد سائقون نشطون لإرسال التنبيه إليهم."});
+  if(externalIds.length>20000) return res.status(413).json({error:"عدد السائقين النشطين يتجاوز الحد الأقصى للإرسال دفعة واحدة."});
+  const heading=title || (type==="weather"?"تنبيه جوي من الإدارة":type==="notice"?"تنويه من الإدارة":"تحذير إداري مهم");
+  const response=await fetch("https://api.onesignal.com/notifications",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Key "+restKey},
+    body:JSON.stringify({
+      app_id:appId,
+      headings:{ar:heading,en:heading},
+      contents:{ar:body,en:body},
+      include_aliases:{external_id:externalIds},
+      target_channel:"push",
+      idempotency_key:randomUUID(),
+      priority:type==="warning"?10:8,
+      ttl:86400,
+      name:"TRKE1 admin "+type,
+      data:{type,source:"admin_broadcast",tone}
+    })
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok){
+    console.error("OneSignal broadcast failed",response.status,result.errors||result);
+    return res.status(502).json({error:"تعذر إرسال الإشعار عبر OneSignal. تحقق من مفتاح الخدمة وإعدادات FCM."});
+  }
+  await pool.query(
+    "INSERT INTO operational_events(actor_id,event_type,severity,details) VALUES($1,'admin_broadcast',$2,$3)",
+    [req.user.id,type==="warning"?"warning":"info",JSON.stringify({type,title:heading,notificationId:result.id||null,recipients:result.recipients??null})]
+  );
+  res.status(202).json({ok:true,notificationId:result.id||null,recipients:result.recipients??null,type});
+}));
+
 app.post("/auth/login", asyncRoute(async(req,res)=>{
   const {username,password}=req.body || {};
   if(!username || !password) return res.status(400).json({error:"أدخل اسم المستخدم وكلمة المرور"});
@@ -375,7 +449,10 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
      return res.json({...result,turnConfigured:true});
    }
    const urls=(process.env.TURN_URLS||"").split(",").map(v=>v.trim()).filter(Boolean);
-   const iceServers=[{urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]}];
+   const iceServers=[
+     {urls:["stun:stun.cloudflare.com:3478","stun:stun.cloudflare.com:443"]},
+     {urls:["stun:stun.l.google.com:19302"]}
+   ];
    if(urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
      iceServers.push({urls,username:process.env.TURN_USERNAME,credential:process.env.TURN_CREDENTIAL});
    res.json({iceServers,turnConfigured:iceServers.length>1});
@@ -396,6 +473,8 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
+  const pushBody=String(body).startsWith("media:")?"أرسل مرفقاً جديداً":String(body).trim().slice(0,160);
+  void sendOneSignalPush([recipientId],"رسالة جديدة في TRKE1",pushBody,{type:"chat_message",senderId:String(req.user.id)});
   res.status(201).json({message:q.rows[0]});
 }));
 app.get("/messages",auth,asyncRoute(async(req,res)=>{
@@ -418,9 +497,16 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
 app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
   const q=await pool.query(
     req.user.role==="manager"
-      ? "SELECT id,full_name,role FROM users WHERE role='driver' AND active=TRUE ORDER BY full_name"
-      : "SELECT id,full_name,role FROM users WHERE active=TRUE AND id<>$1 AND role IN ('manager','driver') ORDER BY CASE WHEN role='manager' THEN 0 ELSE 1 END,full_name",
-    req.user.role==="manager" ? [] : [req.user.id]
+      ? `SELECT u.id,u.full_name,u.role,
+          (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
+          (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
+         FROM users u WHERE u.role='driver' AND u.active=TRUE ORDER BY u.full_name`
+      : `SELECT u.id,u.full_name,u.role,
+          (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
+          (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
+         FROM users u WHERE u.active=TRUE AND u.id<>$1 AND u.role IN ('manager','driver')
+         ORDER BY CASE WHEN u.role='manager' THEN 0 ELSE 1 END,u.full_name`,
+    [req.user.id]
   );
   res.json({contacts:q.rows});
 }));

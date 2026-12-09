@@ -29,8 +29,88 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.2'
+          cache: true
       - name: Generate Android platform files
         run: flutter create --platforms=android .
+      - name: Configure persistent Android release signing when credentials are available
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, re, subprocess
+          from pathlib import Path
+          required = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "ANDROID_STORE_PASSWORD"]
+          if not all(os.environ.get(name) for name in required):
+              print("WARNING: Android signing secrets are incomplete; this APK will use the temporary CI debug certificate and cannot update an existing differently-signed installation.")
+              Path(os.environ["GITHUB_OUTPUT"]).write_text("configured=false\n")
+              raise SystemExit(0)
+          encoded = re.sub(r"\s+", "", os.environ["ANDROID_KEYSTORE_BASE64"])
+          if len(encoded) % 4 == 1:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 is truncated or contains invalid characters. Re-copy the complete keystore_base64.txt value into the GitHub secret.")
+          encoded += "=" * ((-len(encoded)) % 4)
+          try:
+              keystore = base64.b64decode(encoded, validate=True)
+          except Exception as error:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 is not valid Base64. Re-copy the complete keystore_base64.txt value into the GitHub secret.") from error
+          keystore_path = Path("android/app/trke1-release.jks")
+          keystore_path.write_bytes(keystore)
+          check = subprocess.run(
+              ["keytool", "-list", "-keystore", str(keystore_path), "-storepass", os.environ["ANDROID_STORE_PASSWORD"], "-alias", os.environ["ANDROID_KEY_ALIAS"]],
+              capture_output=True, text=True
+          )
+          if check.returncode != 0:
+              raise SystemExit("The keystore file, store password, or key alias is incorrect. Recheck the four Android signing secrets.")
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Generated Android Gradle file not found")
+          source = gradle.read_text()
+          if gradle.suffix == ".kts":
+              signing = """signingConfigs {
+                  create("trke1Release") {
+                      keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                      storeFile = file("trke1-release.jks")
+                      storePassword = System.getenv("ANDROID_STORE_PASSWORD")
+                  }
+              }
+              """
+              if "create(\"trke1Release\")" not in source:
+                  match = re.search(r"(?m)^\s*buildTypes\s*\{", source)
+                  if not match:
+                      raise SystemExit("Could not locate buildTypes block to insert TRKE1 signing config")
+                  source = source[:match.start()] + signing + chr(10) + source[match.start():]
+              source = source.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("trke1Release")')
+              if 'signingConfig = signingConfigs.getByName("trke1Release")' not in source:
+                  source = source.replace("    release {", "    release {" + chr(10) + "            signingConfig = signingConfigs.getByName(\"trke1Release\")", 1)
+          else:
+              signing = """signingConfigs {
+                  trke1Release {
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                      storeFile file("trke1-release.jks")
+                      storePassword System.getenv("ANDROID_STORE_PASSWORD")
+                  }
+              }
+              """
+              if "trke1Release {" not in source:
+                  match = re.search(r"(?m)^\s*buildTypes\s*\{", source)
+                  if not match:
+                      raise SystemExit("Could not locate buildTypes block to insert TRKE1 signing config")
+                  source = source[:match.start()] + signing + chr(10) + source[match.start():]
+              source = source.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.trke1Release")
+              if "signingConfig signingConfigs.trke1Release" not in source:
+                  source = source.replace("    release {", "    release {" + chr(10) + "            signingConfig signingConfigs.trke1Release", 1)
+          gradle.write_text(source)
+          print("Configured persistent TRKE1 release signing.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("configured=true\n")
+          PY
       - name: Enable Android core library desugaring
         run: |
           python3 - <<'PY'
@@ -68,6 +148,100 @@ jobs:
           p.write_text(s)
           print("Enabled core library desugaring in", p)
           PY
+      - name: Preserve WorkManager Room constructors for release builds
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((path for path in candidates if path.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file was not generated")
+
+          rules = """# WorkManager creates its Room database reflectively during AndroidX Startup.
+          -keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+          -keep class * extends androidx.room.RoomDatabase { <init>(); }
+          -keep class * extends androidx.work.InputMerger { <init>(); }
+          """
+          rules_path = Path("android/app/proguard-rules.pro")
+          rules_path.write_text(rules)
+
+          source = gradle.read_text()
+          build_types = re.search(r"\bbuildTypes\s*\{", source)
+          if not build_types:
+              raise SystemExit(f"Could not find buildTypes block in {gradle}")
+          release = re.search(r"\brelease\s*\{", source[build_types.end():])
+          if not release:
+              raise SystemExit(f"Could not find release build type in {gradle}")
+          opening = build_types.end() + release.end()
+          depth = 1
+          closing = opening
+          while closing < len(source) and depth:
+              if source[closing] == "{":
+                  depth += 1
+              elif source[closing] == "}":
+                  depth -= 1
+              closing += 1
+          if depth:
+              raise SystemExit(f"Could not parse release block in {gradle}")
+
+          release_block = source[opening:closing - 1]
+          if "proguardFiles" not in release_block:
+              if gradle.suffix == ".kts":
+                  directive = '\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+              else:
+                  directive = "\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
+              source = source[:opening] + directive + source[opening:]
+              gradle.write_text(source)
+
+          print(f"Installed WorkManager/Room R8 keep rules via {gradle}")
+          print("OneSignal 5.6.5 startup compatibility rules are ready for the release build.")
+          print("Building TRKE1 version 1.7.12+32.")
+          PY
+      - name: Verify the release signing configuration without Gradle signingReport
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file not found")
+          source = gradle.read_text()
+          if not Path("android/app/trke1-release.jks").is_file():
+              raise SystemExit("Persistent TRKE1 release keystore file is missing")
+          if not re.search(r"trke1Release", source):
+              raise SystemExit("TRKE1 release signing config declaration is missing")
+          build_types = re.search(r"\bbuildTypes\s*\{", source)
+          if not build_types:
+              raise SystemExit("Could not locate buildTypes block")
+          release = re.search(r"\brelease\s*\{", source[build_types.end():])
+          if not release:
+              raise SystemExit("Could not locate release build type")
+          opening = build_types.end() + release.end()
+          depth, closing = 1, opening
+          while closing < len(source) and depth:
+              if source[closing] == "{":
+                  depth += 1
+              elif source[closing] == "}":
+                  depth -= 1
+              closing += 1
+          if depth:
+              raise SystemExit("Could not parse release build type block")
+          block = source[opening:closing - 1]
+          expected = ('signingConfig = signingConfigs.getByName("trke1Release")'
+                      if gradle.name.endswith(".gradle.kts")
+                      else "signingConfig signingConfigs.trke1Release")
+          if expected not in block:
+              raise SystemExit("Release build type is not assigned to the persistent TRKE1 signing config")
+          if not __import__("os").environ.get("ANDROID_KEY_ALIAS"):
+              raise SystemExit("ANDROID_KEY_ALIAS secret is unavailable to the verification step")
+          print("Release signing configuration and keystore file are present. Gradle signingReport is skipped; the actual APK build and certificate check are authoritative.")
+          PY
       - name: Add location permissions
         run: |
           python3 - <<'PY'
@@ -84,11 +258,18 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
               <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
               <uses-permission android:name="android.permission.CAMERA"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>'''
           if "ACCESS_FINE_LOCATION" not in s:
               s = s.replace(marker, marker + "\n    " + permissions)
-              p.write_text(s)
+          install_permission = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>'
+          if "REQUEST_INSTALL_PACKAGES" not in s:
+              s = s.replace(marker, marker + "\n    " + install_permission)
+          p.write_text(s)
           biometric = '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
           if "USE_BIOMETRIC" not in s:
               s = s.replace(marker, marker + "\n    " + biometric)
@@ -107,6 +288,14 @@ jobs:
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Inspect resolved Flutter dependencies
+        run: |
+          mkdir -p build/diagnostics
+          flutter pub deps --style=compact | tee build/diagnostics/flutter-dependencies.txt
+          flutter pub deps --json > build/diagnostics/flutter-dependencies.json
+          flutter analyze --no-pub > build/diagnostics/flutter-analyze.txt 2>&1 || true
+          cp pubspec.lock build/diagnostics/pubspec.lock
+
       - name: Align flutter_webrtc Android compile SDK
         run: |
           python3 - <<'PY'
@@ -133,18 +322,66 @@ jobs:
               p.write_text(s)
               print(f"Set flutter_webrtc compile SDK to 35 in {p}")
           PY
+      - name: Inspect AndroidX WorkManager and merged manifest
+        run: |
+          set +e
+          cd android
+          ./gradlew :app:dependencyInsight --dependency work-runtime --configuration releaseRuntimeClasspath --console=plain 2>&1 | tee ../build/diagnostics/workmanager-dependency.txt
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > ../build/diagnostics/android-release-dependencies.txt 2>&1
+          ./gradlew :app:processReleaseMainManifest --console=plain
+          find app/build/intermediates -path '*merged_manifest*release*' -name AndroidManifest.xml -type f -exec cp {} ../build/diagnostics/merged-AndroidManifest.xml \;
+          exit 0
       - name: Build release APK
         env:
           API_URL: https://trke1-backend-production.up.railway.app
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: flutter build apk --release --dart-define=API_URL=${API_URL}
+      - name: Verify APK package version and release signature
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" && test -n "$AAPT"
+          KEY_FP="$(keytool -list -v -keystore android/app/trke1-release.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_STORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          APK_FP="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | grep -i 'SHA-256 digest' | head -n 1 | sed 's/.*[Ss][Hh][Aa]-256 digest:[[:space:]]*//' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          echo "Configured release keystore certificate SHA-256: $KEY_FP"
+          echo "Built APK signer certificate SHA-256: $APK_FP"
+          if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
+            echo "APK signing certificate does not match the configured TRKE1 release keystore; see the two public fingerprints and Gradle signing report above."
+            exit 1
+          fi
+          VERSION_LINE="$(grep '^version:' pubspec.yaml | head -n 1 | sed 's/version:[[:space:]]*//')"
+          EXPECTED_VERSION="${VERSION_LINE%%+*}"
+          EXPECTED_BUILD="${VERSION_LINE##*+}"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | grep -F "versionName='$EXPECTED_VERSION'" >/dev/null
+          echo "$BADGING" | grep -F "versionCode='$EXPECTED_BUILD'" >/dev/null
+          echo "Verified APK version $EXPECTED_VERSION+$EXPECTED_BUILD and matched its signing certificate."
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRKE1-build-diagnostics
+          path: mobile/build/diagnostics/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: TRKE1-android-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Publish versioned APK release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          name: TRKE1 ${{ github.ref_name }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.7.13' }}
+          target_commitish: ${{ github.sha }}
+          name: TRKE1 1.7.13
           generate_release_notes: true
           files: mobile/build/app/outputs/flutter-apk/app-release.apk

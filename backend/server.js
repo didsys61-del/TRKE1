@@ -130,11 +130,11 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.12",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 32),
+  version: process.env.APP_LATEST_VERSION || "1.7.13",
+  buildNumber: Number(process.env.APP_LATEST_BUILD || 33),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "إصلاح توقف التطبيق عند بدء التشغيل وتحسين استقرار الإشعارات."
+  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة اختيار نغمة تنبيه من المدير وتحكم الموظف بإشعارات جهازه، مع تحسينات عامة."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 
@@ -171,6 +171,8 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
   const type=String(req.body?.type||"warning");
   const title=String(req.body?.title||"").trim().slice(0,100);
   const body=String(req.body?.body||"").trim().slice(0,1500);
+  const tone=String(req.body?.tone||"alert");
+  if(!["alert","click"].includes(tone)) return res.status(400).json({error:"نغمة التنبيه غير صالحة"});
   if(!["warning","notice","weather"].includes(type)) return res.status(400).json({error:"نوع التنبيه غير صالح"});
   if(!body) return res.status(400).json({error:"اكتب نص التنبيه"});
   const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
@@ -194,7 +196,7 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
       priority:type==="warning"?10:8,
       ttl:86400,
       name:"TRKE1 admin "+type,
-      data:{type,source:"admin_broadcast"}
+      data:{type,source:"admin_broadcast",tone}
     })
   });
   const result=await response.json().catch(()=>({}));

@@ -26,6 +26,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
+// Release 1.7.13: manager alert tone and per-device notification controls.
 const String trke1Version = '1.7.13';
 const int trke1BuildNumber = 33;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);

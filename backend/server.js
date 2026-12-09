@@ -336,6 +336,64 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT e.*,u.full_name AS driver_name FROM operational_events e LEFT JOIN users u ON u.id=e.driver_id ORDER BY e.created_at DESC LIMIT 200`);
   res.json({events:q.rows});
 }));
+
+ // Community road reports reuse operational_events.details (JSONB); no schema changes.
+ const roadReportCategories = new Set(["pothole","speed_bump","damaged_road","obstacle","congestion","accident","closed_road"]);
+ app.get("/road-reports",auth,asyncRoute(async(_req,res)=>{
+   const q=await pool.query(`
+     SELECT e.id,e.driver_id,e.details,e.created_at,u.full_name AS driver_name,
+       (SELECT COUNT(*)::int FROM operational_events c
+        WHERE c.event_type='road_report_confirmed' AND c.details->>'reportId'=e.id::text) AS confirmations
+     FROM operational_events e
+     LEFT JOIN users u ON u.id=e.driver_id
+     WHERE e.event_type='road_report'
+       AND e.created_at>NOW()-interval '12 hours'
+       AND NOT EXISTS(
+         SELECT 1 FROM operational_events x
+         WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text
+       )
+     ORDER BY e.created_at DESC LIMIT 200
+   `);
+   res.json({reports:q.rows});
+ }));
+ app.post("/road-reports",auth,asyncRoute(async(req,res)=>{
+   if(req.user.role!=="driver") return res.status(403).json({error:"إرسال بلاغات الطريق متاح للموظفين فقط"});
+   const category=String(req.body?.category||"");
+   const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
+   if(!roadReportCategories.has(category)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180)
+     return res.status(400).json({error:"نوع البلاغ أو إحداثياته غير صحيحة"});
+   const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+   if(!shift.rowCount) return res.status(403).json({error:"يمكن إرسال بلاغ الطريق أثناء الشفت النشط فقط"});
+   const details={category,latitude,longitude,description:String(req.body?.description||"").trim().slice(0,240)};
+   const q=await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$1,'road_report','warning',$2) RETURNING id,driver_id,details,created_at",[req.user.id,JSON.stringify(details)]);
+   const report={...q.rows[0],driver_name:req.user.fullName,confirmations:0};
+   io.to("managers").emit("road-report:new",report);
+   io.to("drivers").emit("road-report:new",report);
+   res.status(201).json({report});
+ }));
+ app.post("/road-reports/:id/confirm",auth,asyncRoute(async(req,res)=>{
+   if(req.user.role!=="driver") return res.status(403).json({error:"تأكيد البلاغات متاح للموظفين فقط"});
+   const report=await pool.query("SELECT id,driver_id FROM operational_events e WHERE id=$1 AND event_type='road_report' AND created_at>NOW()-interval '12 hours' AND NOT EXISTS(SELECT 1 FROM operational_events x WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text)",[req.params.id]);
+   if(!report.rowCount) return res.status(404).json({error:"البلاغ غير موجود أو انتهت صلاحيته"});
+   if(String(report.rows[0].driver_id)===String(req.user.id)) return res.status(409).json({error:"لا يمكنك تأكيد بلاغك بنفسك"});
+   const prior=await pool.query("SELECT id FROM operational_events WHERE event_type='road_report_confirmed' AND actor_id=$1 AND details->>'reportId'=$2 LIMIT 1",[req.user.id,String(req.params.id)]);
+   if(prior.rowCount) return res.status(409).json({error:"سبق أن أكدت هذا البلاغ"});
+   await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$2,'road_report_confirmed','info',$3)",[report.rows[0].driver_id,req.user.id,JSON.stringify({reportId:String(req.params.id)})]);
+   const result={reportId:String(req.params.id),driverId:req.user.id};
+   io.to("managers").emit("road-report:confirmed",result);
+   io.to("drivers").emit("road-report:confirmed",result);
+   res.json({ok:true});
+ }));
+ app.patch("/road-reports/:id/close",auth,managerOnly,asyncRoute(async(req,res)=>{
+   const report=await pool.query("SELECT id,driver_id FROM operational_events e WHERE id=$1 AND event_type='road_report' AND NOT EXISTS(SELECT 1 FROM operational_events x WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text)",[req.params.id]);
+   if(!report.rowCount) return res.status(404).json({error:"البلاغ غير موجود أو تمت مراجعته"});
+   await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$2,'road_report_closed','info',$3)",[report.rows[0].driver_id,req.user.id,JSON.stringify({reportId:String(req.params.id),reason:String(req.body?.reason||"reviewed").slice(0,80)})]);
+   const result={reportId:String(req.params.id)};
+   io.to("managers").emit("road-report:closed",result);
+   io.to("drivers").emit("road-report:closed",result);
+   res.json({ok:true});
+ }));
+
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
   const q=await pool.query("UPDATE driver_shifts SET status='completed',ended_at=NOW() WHERE driver_id=$1 AND status='active' RETURNING *",[req.user.id]);
@@ -522,6 +580,7 @@ io.use((socket,next)=>{
 });
 io.on("connection",socket=>{
   if(socket.user.role==="manager") socket.join("managers");
+  if(socket.user.role==="driver") socket.join("drivers");
   socket.join(`user:${socket.user.id}`);
 });
 io.on("connection",socket=>{

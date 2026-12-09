@@ -171,6 +171,8 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
   const type=String(req.body?.type||"warning");
   const title=String(req.body?.title||"").trim().slice(0,100);
   const body=String(req.body?.body||"").trim().slice(0,1500);
+  const tone=String(req.body?.tone||"alert");
+  if(!["alert","click"].includes(tone)) return res.status(400).json({error:"نغمة التنبيه غير صالحة"});
   if(!["warning","notice","weather"].includes(type)) return res.status(400).json({error:"نوع التنبيه غير صالح"});
   if(!body) return res.status(400).json({error:"اكتب نص التنبيه"});
   const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
@@ -194,7 +196,7 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
       priority:type==="warning"?10:8,
       ttl:86400,
       name:"TRKE1 admin "+type,
-      data:{type,source:"admin_broadcast"}
+      data:{type,source:"admin_broadcast",tone}
     })
   });
   const result=await response.json().catch(()=>({}));

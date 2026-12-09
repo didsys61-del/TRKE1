@@ -199,7 +199,7 @@ jobs:
           print("OneSignal 5.6.5 startup compatibility rules are ready for the release build.")
           print("Building TRKE1 version 1.7.12+32.")
           PY
-      - name: Enforce and verify the release signing configuration
+      - name: Verify the release signing configuration without Gradle signingReport
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
@@ -212,11 +212,14 @@ jobs:
           if gradle is None:
               raise SystemExit("Android app Gradle file not found")
           source = gradle.read_text()
-
-          build_types = re.search(r"\bbuildTypes\s*\{", source)
+          if not Path("android/app/trke1-release.jks").is_file():
+              raise SystemExit("Persistent TRKE1 release keystore file is missing")
+          if not re.search(r"trke1Release", source):
+              raise SystemExit("TRKE1 release signing config declaration is missing")
+          build_types = re.search(r"\\bbuildTypes\\s*\\{", source)
           if not build_types:
               raise SystemExit("Could not locate buildTypes block")
-          release = re.search(r"\brelease\s*\{", source[build_types.end():])
+          release = re.search(r"\\brelease\\s*\\{", source[build_types.end():])
           if not release:
               raise SystemExit("Could not locate release build type")
           opening = build_types.end() + release.end()
@@ -229,33 +232,16 @@ jobs:
               closing += 1
           if depth:
               raise SystemExit("Could not parse release build type block")
-
           block = source[opening:closing - 1]
-          if "signingConfigs" not in source or "trke1Release" not in source:
-              raise SystemExit("TRKE1 release signing config declaration is missing")
-          if gradle.name.endswith(".gradle.kts"):
-              block = re.sub(r"(?m)^\s*signingConfig\s*=.*(?:\n|$)", "", block)
-              block = '\n            signingConfig = signingConfigs.getByName("trke1Release")\n' + block
-          else:
-              block = re.sub(r"(?m)^\s*signingConfig\s+.*(?:\n|$)", "", block)
-              block = "\n            signingConfig signingConfigs.trke1Release\n" + block
-
-          source = source[:opening] + block + source[closing - 1:]
-          gradle.write_text(source)
-          print("Forced the release build type to use the persistent TRKE1 signing key.")
+          expected = ('signingConfig = signingConfigs.getByName("trke1Release")'
+                      if gradle.name.endswith(".gradle.kts")
+                      else "signingConfig signingConfigs.trke1Release")
+          if expected not in block:
+              raise SystemExit("Release build type is not assigned to the persistent TRKE1 signing config")
+          if not __import__("os").environ.get("ANDROID_KEY_ALIAS"):
+              raise SystemExit("ANDROID_KEY_ALIAS secret is unavailable to the verification step")
+          print("Release signing configuration and keystore file are present. Gradle signingReport is intentionally skipped; the actual APK build and certificate check are authoritative.")
           PY
-          cd android
-          REPORT="$(./gradlew :app:signingReport --console=plain)"
-          printf '%s\n' "$REPORT"
-          RELEASE_REPORT="$(printf '%s\n' "$REPORT" | awk '/Variant: release/{show=1; print; next} show && /Variant:/{exit} show{print}')"
-          echo "$RELEASE_REPORT" | grep -F "trke1-release.jks" >/dev/null || {
-            echo "Release signing report does not point to trke1-release.jks."
-            exit 1
-          }
-          echo "$RELEASE_REPORT" | grep -F "$ANDROID_KEY_ALIAS" >/dev/null || {
-            echo "Release signing report does not show the configured TRKE1 key alias."
-            exit 1
-          }
       - name: Add location permissions
         run: |
           python3 - <<'PY'
@@ -368,7 +354,6 @@ jobs:
           APK_FP="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
           echo "Configured release keystore certificate SHA-256: $KEY_FP"
           echo "Built APK signer certificate SHA-256: $APK_FP"
-          (cd android && ./gradlew :app:signingReport --console=plain)
           if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
             echo "APK signing certificate does not match the configured TRKE1 release keystore; see the two public fingerprints and Gradle signing report above."
             exit 1

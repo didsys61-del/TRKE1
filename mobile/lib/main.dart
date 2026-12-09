@@ -1248,7 +1248,7 @@ class _ChatPageState extends State<ChatPage> {
   if(notify&&_peerId!=null)socket?.emit('call:end',{'recipientId':_peerId});
   try{for(final track in localStream?.getTracks()??[]){track.stop();}await localStream?.dispose();await peer?.close();await peer?.dispose();}catch(_){}
   localStream=null;peer=null;remoteDescriptionSet=false;pendingRemoteCandidates.clear();
-  try { await Helper.setSpeakerphoneOn(false); await Helper.clearAndroidCommunicationDevice(); } catch (_) {}
+  try { await Helper.setSpeakerphoneOn(false); } catch (_) {}
   if(mounted){setState(()=>callBusy=false);if(callDialogOpen){callDialogOpen=false;final nav=Navigator.of(context);if(nav.canPop())nav.pop();}}
  }
  @override Widget build(BuildContext context) {

@@ -309,6 +309,8 @@ app.patch("/shift/request/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
     if(!rq.rowCount||rq.rows[0].status!=="pending"){await client.query("ROLLBACK");return res.status(409).json({error:"الطلب غير موجود أو تمت مراجعته"});}
     const r=rq.rows[0];
     if(decision==="approved"){
+      // Serialize approvals per driver before checking the existing open-shift constraint.
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[r.driver_id]);
       const open=await client.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') FOR UPDATE",[r.driver_id]);
       if(open.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"لدى السائق وردية مجدولة أو نشطة بالفعل"});}
       const now=new Date();
@@ -320,7 +322,11 @@ app.patch("/shift/request/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
     await client.query("COMMIT");
     io.to("user:"+r.driver_id).emit("shift:request-result",updated.rows[0]);
     res.json({request:updated.rows[0]});
-  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+  }catch(e){
+    await client.query("ROLLBACK");
+    if(e.code==="23505")return res.status(409).json({error:"لدى الموظف دوام مجدول بالفعل. حدّث القائمة قبل الموافقة."});
+    throw e;
+  }finally{client.release();}
 }));
 app.get("/manager/overview",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT u.id AS driver_id,u.full_name,

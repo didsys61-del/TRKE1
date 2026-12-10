@@ -831,6 +831,13 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
    ]),
    Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(14)),child:Text('\${drivers.length} موظف • \${valid.length} موقع • \${hazards.length} بلاغ طريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)))),
+   Positioned(left:10,bottom:12,child:Column(children:[
+    FloatingActionButton.small(heroTag:'manager-full-map-plus',onPressed:()=>ready?controller.move(center,15):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.add)),
+    const SizedBox(height:6),
+    FloatingActionButton.small(heroTag:'manager-full-map-minus',onPressed:()=>ready?controller.move(center,11):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.remove)),
+    const SizedBox(height:6),
+    FloatingActionButton.small(heroTag:'manager-full-map-locate',onPressed:()=>ready?controller.move(center,13):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.my_location))
+   ])),
    Positioned(bottom:12,right:12,child:FloatingActionButton.small(heroTag:'manager-full-map-refresh',onPressed:refresh,backgroundColor:orange,foregroundColor:navy,child:const Icon(Icons.refresh)))
   ]));
  }

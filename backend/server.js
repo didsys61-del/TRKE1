@@ -134,7 +134,7 @@ app.get("/app/version", (_req,res)=>res.json({
   buildNumber: Number(process.env.APP_LATEST_BUILD || 36),
   downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة بلاغات الطريق المجتمعية ومزامنتها على خريطتي المدير والموظف، مع تحسينات عامة."
+  releaseNotes: process.env.APP_RELEASE_NOTES || "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 

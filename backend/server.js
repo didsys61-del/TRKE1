@@ -368,10 +368,8 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
    const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
    if(!roadReportCategories.has(category)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180)
      return res.status(400).json({error:"نوع البلاغ أو إحداثياته غير صحيحة"});
-   // Road hazards can be reported by any active driver account; do not silently block
-   // safety reports merely because a shift row has not yet synchronized.
-   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver' AND active=TRUE",[req.user.id]);
-   if(!driver.rowCount) return res.status(403).json({error:"حساب الموظف غير نشط ولا يمكنه إرسال البلاغات"});
+   const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+   if(!shift.rowCount) return res.status(403).json({error:"يمكن إرسال بلاغ الطريق أثناء الشفت النشط فقط"});
    const details={category,latitude,longitude,description:String(req.body?.description||"").trim().slice(0,240)};
    const q=await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$1,'road_report','warning',$2) RETURNING id,driver_id,details,created_at",[req.user.id,JSON.stringify(details)]);
    const report={...q.rows[0],driver_name:req.user.fullName,confirmations:0};

@@ -428,7 +428,19 @@ class Api{
   if(method=='POST')r=await http.post(uri,headers:headers,body:jsonEncode(data)).timeout(const Duration(seconds:20));
   else if(method=='PATCH')r=await http.patch(uri,headers:headers,body:jsonEncode(data)).timeout(const Duration(seconds:20));
   else r=await http.get(uri,headers:headers).timeout(const Duration(seconds:20));
-  final b=jsonDecode(r.body) as Map<String,dynamic>;if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب');return b;
+  Map<String,dynamic> b;
+  try{
+   final decoded=jsonDecode(utf8.decode(r.bodyBytes));
+   if(decoded is! Map)throw const FormatException('استجابة الخادم ليست كائن JSON');
+   b=Map<String,dynamic>.from(decoded);
+  }catch(_){
+   final body=r.body.trimLeft();
+   final isHtml=body.startsWith('<!DOCTYPE')||body.startsWith('<html')||r.headers['content-type']?.toLowerCase().contains('text/html')==true;
+   final detail=isHtml?'الخادم أعاد صفحة HTML بدلاً من JSON؛ قد تكون واجهة API غير منشورة أو أن المسار غير متاح (HTTP ${r.statusCode}).':'استجابة الخادم غير صالحة (HTTP ${r.statusCode}).';
+   throw Exception(detail);
+  }
+  if(r.statusCode>=400)throw Exception(b['error']??'تعذر تنفيذ الطلب (HTTP ${r.statusCode})');
+  return b;
  }
 }
 Future<void> logout(BuildContext c) async {await OneSignalService.clearIdentity();Api.token=null;Api.user=null;await secureStore.delete(key:'trke1_session_token');if(c.mounted)Navigator.pushAndRemoveUntil(c,MaterialPageRoute(builder:(_)=>const LoginPage()),(_)=>false);}
@@ -469,7 +481,10 @@ class _ManagerState extends State<ManagerPage> with WidgetsBindingObserver{
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);load();timer=Timer.periodic(const Duration(seconds:5),(_)=>load());socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());socket!.on('message:new',(_){SystemSound.play(SystemSoundType.alert);});socket!.on('road-report:new',(_){loadRoadReports();});socket!.on('road-report:confirmed',(_){loadRoadReports();});socket!.on('road-report:closed',(_){loadRoadReports();});socket!.on('driver:location',(v){if(!mounted)return;final i=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'recorded_at':v['recordedAt']};setState(()=>i<0?locations=[...locations,row]:locations[i]=row);});socket!.on('geofence:alert',(v){if(!mounted)return;ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor:Colors.deepOrange,content:Text('تنبيه منطقة جغرافية: خرج السائق ${v['fullName']??''} من النطاق المحدد')));});socket!.connect();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){socket?.connect();load();}}
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);timer?.cancel();socket?.dispose();super.dispose();}
- Future<void> load()async{if(loading)return;loading=true;try{final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones'),Api.call('GET','/shift/request'),Api.call('GET','/road-reports')]);final ds=List<dynamic>.from(a[0]['drivers']);final ls=List<dynamic>.from(a[1]['locations']);final zs=List<dynamic>.from(a[2]['zones']);final requests=List<dynamic>.from(a[3]['requests']);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,zones=zs,shiftRequests=requests,roadReports=List<dynamic>.from(a[4]['reports']??[]),distances=dist,error=null});if(mounted)await loadReports();}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
+ Future<void> load()async{if(loading)return;loading=true;try{
+  final a=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones'),Api.call('GET','/shift/request')]);
+  List<dynamic> reports=[];try{final rr=await Api.call('GET','/road-reports');reports=List<dynamic>.from(rr['reports']??[]);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحميل بلاغات الطريق: '+e.toString().replaceFirst('Exception: ',''))));}
+  final ds=List<dynamic>.from(a[0]['drivers']??[]);final ls=List<dynamic>.from(a[1]['locations']??[]);final zs=List<dynamic>.from(a[2]['zones']??[]);final requests=List<dynamic>.from(a[3]['requests']??[]);final dist=<String,double>{};await Future.wait(ds.map((d)async{try{final x=await Api.call('GET','/drivers/'+d['id'].toString()+'/distance-today');dist[d['id'].toString()]=(x['distanceKm'] as num).toDouble();}catch(_){}}));if(mounted)setState(()=>{drivers=ds,locations=ls,zones=zs,shiftRequests=requests,roadReports=reports,distances=dist,error=null});if(mounted)await loadReports();}catch(e){if(mounted)setState(()=>error=e.toString());}finally{loading=false;}}
  Future<void> loadRoadReports()async{try{final r=await Api.call('GET','/road-reports');if(mounted)setState(()=>roadReports=List<dynamic>.from(r['reports']??[]));}catch(_){}}
  Future<void> closeRoadReport(dynamic report)async{try{await Api.call('PATCH','/road-reports/${report['id']}/close',{'reason':'manager_review'});await loadRoadReports();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إغلاق البلاغ وإزالته من الخريطتين.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
  Future<void> loadReports()async{if(reportLoading)return;setState(()=>{reportLoading=true,reportError=null});try{final rows=await Future.wait(drivers.map((d)async{final x=await Api.call('GET','/drivers/${d['id']}/daily-report?date=$reportDate');return Map<String,dynamic>.from(x);}));if(mounted)setState(()=>reportRows=rows);}catch(e){if(mounted)setState(()=>reportError=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>reportLoading=false);}}
@@ -583,7 +598,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
  }
  Widget stat(String t,String v,IconData i,Color color)=>Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(17)),child:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Icon(i,color:color,size:25),Text(v,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w900,color:navy)),Text(t,style:const TextStyle(color:Colors.black54,fontSize:12))]));
  Widget empty(String t,String s)=>Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[const Icon(Icons.location_searching,color:blue,size:36),Text(t,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))]));
- Widget locationTile(dynamic l){final t=baghdadDateTime(l['recorded_at']);final dark=Theme.of(context).brightness==Brightness.dark;final ds=drivers.where((x)=>x['id'].toString()==(l['driver_id']??'').toString()).toList();final fresh=ds.isNotEmpty&&ds.first['active']==true&&locationIsFresh(l);final dot=fresh?Colors.green:(t==null?Colors.grey:Colors.deepOrange);return Card(color:dark?const Color(0xff1e293b):Colors.white,elevation:0,child:Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(children:[ListTile(leading:CircleAvatar(backgroundColor:dark?const Color(0xff334155):const Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:dark?Colors.white:blue)),title:Text((l['full_name']??'سائق').toString(),textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:Colors.black87,fontWeight:FontWeight.bold)),onTap:ds.isEmpty?null:()=>showDriverDetails(ds.first,location:l),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right,style:TextStyle(color:dark?const Color(0xff94a3b8):Colors.black54)),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.circle,color:dot,size:10),const SizedBox(height:4),Text(fresh?'نشط':t==null?'بلا تحديث':'متأخر',style:TextStyle(fontSize:10,color:dot))])),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton.icon(onPressed:()=>setState(()=>{focusDriverId=(l['driver_id']??'').toString(),tab=1}),icon:const Icon(Icons.map_outlined,size:18),label:const Text('عرض على الخريطة')),TextButton.icon(onPressed:ds.isEmpty?null:()=>callDriver(ds.first),icon:const Icon(Icons.call,size:18),label:const Text('اتصال')),const SizedBox(width:8)])])));}
+ Widget locationTile(dynamic l){final t=baghdadDateTime(l['recorded_at']);final dark=Theme.of(context).brightness==Brightness.dark;final ds=drivers.where((x)=>x['id'].toString()==(l['driver_id']??'').toString()).toList();final fresh=ds.isNotEmpty&&ds.first['active']==true&&locationIsFresh(l);final dot=fresh?Colors.green:(t==null?Colors.grey:Colors.deepOrange);return Card(color:dark?const Color(0xff1e293b):Colors.white,elevation:0,child:Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(children:[ListTile(leading:CircleAvatar(backgroundColor:dark?const Color(0xff334155):const Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:dark?Colors.white:blue)),title:Text((l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'سائق').toString(),textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:Colors.black87,fontWeight:FontWeight.bold)),onTap:ds.isEmpty?null:()=>showDriverDetails(ds.first,location:l),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right,style:TextStyle(color:dark?const Color(0xff94a3b8):Colors.black54)),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.circle,color:dot,size:10),const SizedBox(height:4),Text(fresh?'نشط':t==null?'بلا تحديث':'متأخر',style:TextStyle(fontSize:10,color:dot))])),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton.icon(onPressed:()=>setState(()=>{focusDriverId=(l['driver_id']??'').toString(),tab=1}),icon:const Icon(Icons.map_outlined,size:18),label:const Text('عرض على الخريطة')),TextButton.icon(onPressed:ds.isEmpty?null:()=>callDriver(ds.first),icon:const Icon(Icons.call,size:18),label:const Text('اتصال')),const SizedBox(width:8)])])));}
  Widget mapView(){
   final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();
   final stale=valid.where((l){final t=baghdadDateTime(l['recorded_at']);return t==null||baghdadNow().difference(t).inMinutes>=2;}).length;
@@ -809,9 +824,10 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
  Future<void> refresh()async{
   if(loading)return;loading=true;
   try{
-   final r=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones'),Api.call('GET','/road-reports')]);
+   final r=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones')]);
+   List<dynamic> road=[];try{final rr=await Api.call('GET','/road-reports');road=List<dynamic>.from(rr['reports']??[]);}catch(_){}
    if(!mounted)return;
-   setState(()=>{drivers=List<dynamic>.from(r[0]['drivers']??[]),locations=List<dynamic>.from(r[1]['locations']??[]),zones=List<dynamic>.from(r[2]['zones']??[]),reports=List<dynamic>.from(r[3]['reports']??[])});
+   setState(()=>{drivers=List<dynamic>.from(r[0]['drivers']??[]),locations=List<dynamic>.from(r[1]['locations']??[]),zones=List<dynamic>.from(r[2]['zones']??[]),reports=road});
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحديث الخريطة: '+e.toString().replaceFirst('Exception: ',''))));}
   finally{loading=false;}
  }
@@ -830,7 +846,7 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
     ]),
     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
    ]),
-   Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(14)),child:Text('\${drivers.length} موظف • \${valid.length} موقع • \${hazards.length} بلاغ طريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)))),
+   Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(14)),child:Text('${drivers.length} موظف • ${valid.length} موقع • ${hazards.length} بلاغ طريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)))),
    Positioned(left:10,bottom:12,child:Column(children:[
     FloatingActionButton.small(heroTag:'manager-full-map-plus',onPressed:()=>ready?controller.move(center,15):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.add)),
     const SizedBox(height:6),
@@ -916,8 +932,8 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      ])
     ]),
     Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(15)),child:Row(children:[
-     const Icon(Icons.navigation,color:Colors.white),const SizedBox(width:9),Expanded(child:Text(position==null?'بانتظار تحديد موقعك':'الموقع المباشر • \${valid.length} بلاغ على الطريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))),
-     Text(position==null?'--':position!.speed.isFinite?'\${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
+     const Icon(Icons.navigation,color:Colors.white),const SizedBox(width:9),Expanded(child:Text(position==null?'بانتظار تحديد موقعك':'الموقع المباشر • ${valid.length} بلاغ على الطريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))),
+     Text(position==null?'--':position!.speed.isFinite?'${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
     ]))),
     Positioned(right:10,top:92,child:Column(children:[
      FloatingActionButton.small(heroTag:'driver-fullmap-plus',onPressed:()=>ready?controller.move(center,18):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.add)),

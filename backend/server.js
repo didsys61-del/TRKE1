@@ -415,7 +415,7 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(!Number.isFinite(parsedRecordedAt.getTime())||parsedRecordedAt.getTime()>Date.now()+120000) return res.status(400).json({error:"وقت تسجيل الموقع غير صحيح"});
   await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
-  const shift=await pool.query("SELECT id,start_at,end_at FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+  const shift=await pool.query("SELECT id,start_at,end_at FROM driver_shifts WHERE driver_id=$1 AND status IN ('active','completed') AND start_at<=$2 AND end_at>=$2 ORDER BY start_at DESC LIMIT 1",[req.user.id,parsedRecordedAt.toISOString()]);
   if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
   if(parsedRecordedAt<new Date(shift.rows[0].start_at)||parsedRecordedAt>new Date(shift.rows[0].end_at)) return res.status(403).json({error:"نقطة الموقع لا تقع ضمن وقت الشفت الحالي"});
   const existing=await pool.query("SELECT id,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at=$2 AND latitude=$3 AND longitude=$4 LIMIT 1",[req.user.id,parsedRecordedAt.toISOString(),latitude,longitude]);

@@ -1780,37 +1780,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
   Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة')))
  ]),
 
- Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)))]),
- Row(children:[
-  Expanded(child:_driverActionCard(icon:Icons.map_outlined,title:'الخريطة',subtitle:'موقعي والبلاغات',color:blue,onTap:(){final target=_driverMapKey.currentContext;if(target!=null)Scrollable.ensureVisible(target,duration:const Duration(milliseconds:450),curve:Curves.easeInOut);})),
-  const SizedBox(width:8),
-  Expanded(child:_driverActionCard(icon:Icons.verified_outlined,title:'تأكيد بلاغ',subtitle:'تحديث حالة الطريق',color:Colors.green,onTap:(){if(roadReports.isNotEmpty)confirmRoadReport(roadReports.first);else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد بلاغات متاحة للتأكيد حالياً.')));})),
- ]),
- const SizedBox(height:10),
- Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:cardColor,borderRadius:BorderRadius.circular(18),border:Border.all(color:blue.withOpacity(.12))),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-  Row(children:[Expanded(child:Text('البلاغات النشطة على الخريطة',textAlign:TextAlign.right,style:TextStyle(fontWeight:FontWeight.bold,color:primaryText))),Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),decoration:BoxDecoration(color:orange.withOpacity(.13),borderRadius:BorderRadius.circular(20)),child:Text('${roadReports.length} بلاغ',style:TextStyle(color:primaryText,fontWeight:FontWeight.bold,fontSize:12)))]),
-  const SizedBox(height:9),
-  Wrap(spacing:7,runSpacing:7,alignment:WrapAlignment.end,children:[
-   for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
-    Container(padding:const EdgeInsets.symmetric(horizontal:9,vertical:6),decoration:BoxDecoration(color:_roadReportColor(item.value).withOpacity(.10),borderRadius:BorderRadius.circular(20)),child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(_roadReportIcon(item.value),size:14,color:_roadReportColor(item.value)),const SizedBox(width:4),Text(item.key,style:TextStyle(fontSize:11,color:primaryText,fontWeight:FontWeight.w600))]))
-  ]),
-  if(loadingRoadReports)const Padding(padding:EdgeInsets.all(10),child:Center(child:SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2))))
-  else if(roadReports.isEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text('لا توجد بلاغات طريق حالياً. يمكنك إرسال بلاغ جديد ليظهر على خريطتي الموظف والمدير.',textAlign:TextAlign.center,style:TextStyle(color:secondaryText,fontSize:12)))
-  else ...[
-   const Divider(height:18),
-   for(final report in roadReports.take(3))
-    Builder(builder:(ctx){final details=report['details'] is Map?Map<String,dynamic>.from(report['details']):<String,dynamic>{};final category=(details['category']??'hazard').toString();final confirmations=report['confirmations']??details['confirmations']??0;return Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Row(children:[
-     Icon(_roadReportIcon(category),color:_roadReportColor(category),size:22),
-     const SizedBox(width:8),
-     Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[Text(_roadReportLabel(category),style:TextStyle(color:primaryText,fontWeight:FontWeight.bold)),Text('تأكيدات: ${confirmations is List?confirmations.length:confirmations}',style:TextStyle(color:secondaryText,fontSize:11))])),
-     TextButton.icon(onPressed:()=>confirmRoadReport(report),icon:const Icon(Icons.thumb_up_alt_outlined,size:16),label:const Text('تأكيد'))
-    ]));})
-  ]
- ])),
- const SizedBox(height:12),
- const SizedBox(height:12),
- const SizedBox(height:12),
-const SizedBox(height:12),Text('موقعك المباشر على الخريطة',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)),const SizedBox(height:8),
+Text('موقعك المباشر على الخريطة',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)),const SizedBox(height:8),
   SizedBox(key:_driverMapKey,height:320,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:Stack(children:[
    FlutterMap(mapController:_driverMapController,options:MapOptions(initialCenter:center,initialZoom:current==null?11:16,onMapReady:(){_driverMapReady=true;if(current!=null)_followDriver(current!);}),children:[
     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),

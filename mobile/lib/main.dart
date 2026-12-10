@@ -1682,14 +1682,6 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
    if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor:Colors.red,content:Text('تم إرسال الاستغاثة إلى الإدارة. حاول الاتصال بها أيضاً إذا كان الخطر فورياً.')));
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال الاستغاثة: ${e.toString().replaceFirst('Exception: ','')}')));}
  }
-   Future<void> reportRoadHazard()async{
-   final kind=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-    const Padding(padding:EdgeInsets.all(16),child:Text('ما نوع البلاغ على الطريق؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
-    for(final item in const <MapEntry<String,String>>[MapEntry('حفرة في الطريق','pothole'),MapEntry('مطب غير معلّم','speed_bump'),MapEntry('طريق متضرر أو مكسّر','damaged_road'),MapEntry('عائق على الطريق','obstacle'),MapEntry('ازدحام مروري','congestion'),MapEntry('حادث مروري','accident'),MapEntry('طريق مغلق','closed_road')])
-     ListTile(leading:const Icon(Icons.warning_amber_rounded,color:Colors.deepOrange),title:Text(item.key,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.value))
-   ])));
-   if(kind!=null)await sendRoadReport(kind);
-  }
   Future<void> sendRoadReport(String kind)async{
    try{
     final p=await _getReportPosition();
@@ -1788,7 +1780,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
   Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة')))
  ]),
 
- Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText))),IconButton(tooltip:'تحديث البلاغات',onPressed:loadRoadReports,icon:Icon(Icons.refresh,color:blue))]),
+ Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)))]),
  Row(children:[
   Expanded(child:_driverActionCard(icon:Icons.map_outlined,title:'الخريطة',subtitle:'موقعي والبلاغات',color:blue,onTap:(){final target=_driverMapKey.currentContext;if(target!=null)Scrollable.ensureVisible(target,duration:const Duration(milliseconds:450),curve:Curves.easeInOut);})),
   const SizedBox(width:8),

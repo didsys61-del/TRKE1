@@ -942,10 +942,10 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      const SizedBox(height:6),
      FloatingActionButton.small(heroTag:'driver-fullmap-locate',onPressed:()=>ready?controller.move(center,17):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.my_location))
     ])),
-    Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:Padding(padding:const EdgeInsets.all(8),child:Wrap(alignment:WrapAlignment.center,spacing:5,runSpacing:5,children:[
+    Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:SizedBox(height:58,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:6),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
      for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
-      ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()async{await widget.onReport(item.value);await _refreshReports();})
-    ]))))
+      Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()async{await widget.onReport(item.value);await _refreshReports();}))
+    ])))))
    ])
   );
  }

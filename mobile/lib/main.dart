@@ -1497,12 +1497,10 @@ class _ChatPageState extends State<ChatPage> {
  }
  Future<void> _startCall() async {
   if(callBusy)return;
-  if(_peerId==null){
-   await _resolveCallRecipient();
-   if(_peerId==null){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لم يتم العثور على حساب الإدارة لإجراء المكالمة.')));return;}
-  }
   setState(()=>callBusy=true);
   try{
+   if(_peerId==null)await _resolveCallRecipient();
+   if(_peerId==null)throw Exception('لم يتم العثور على حساب الإدارة لإجراء المكالمة.');
    if(socket?.connected!=true){socket?.connect();await Future.delayed(const Duration(milliseconds:700));}
    if(socket?.connected!=true)throw Exception('تعذر الاتصال بخدمة المكالمات. تحقق من الإنترنت ثم أعد المحاولة.');
    pendingRemoteCandidates.clear();

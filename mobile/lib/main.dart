@@ -589,6 +589,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();final focused=valid.where((l)=>l['driver_id'].toString()==focusDriverId).toList();final mapCenter=focused.isNotEmpty?LatLng((focused.first['latitude'] as num).toDouble(),(focused.first['longitude'] as num).toDouble()):(pts.isEmpty?const LatLng(33.3152,44.3661):pts.first);
   return Column(children:[
    Padding(padding:const EdgeInsets.fromLTRB(12,10,12,6),child:Row(children:[
+    IconButton(tooltip:'فتح خريطة المدير بملء الشاشة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const _ManagerFullMapPage())),icon:const Icon(Icons.fullscreen,color:navy)),
     const Spacer(),const Text('المتابعة المباشرة للسائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))
    ])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Row(children:[

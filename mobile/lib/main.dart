@@ -794,6 +794,46 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
 }
 
 
+class _ManagerFullMapPage extends StatefulWidget {
+ const _ManagerFullMapPage({super.key});
+ @override State<_ManagerFullMapPage> createState()=>_ManagerFullMapPageState();
+}
+class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
+ final MapController controller=MapController();
+ List<dynamic> drivers=[],locations=[],zones=[],reports=[];
+ Timer? timer;bool loading=false,ready=false;
+ @override void initState(){super.initState();refresh();timer=Timer.periodic(const Duration(seconds:5),(_)=>refresh());}
+ @override void dispose(){timer?.cancel();super.dispose();}
+ Future<void> refresh()async{
+  if(loading)return;loading=true;
+  try{
+   final r=await Future.wait([Api.call('GET','/drivers'),Api.call('GET','/locations/latest'),Api.call('GET','/zones'),Api.call('GET','/road-reports')]);
+   if(!mounted)return;
+   setState(()=>{drivers=List<dynamic>.from(r[0]['drivers']??[]),locations=List<dynamic>.from(r[1]['locations']??[]),zones=List<dynamic>.from(r[2]['zones']??[]),reports=List<dynamic>.from(r[3]['reports']??[])});
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحديث الخريطة: '+e.toString().replaceFirst('Exception: ',''))));}
+  finally{loading=false;}
+ }
+ Future<void> closeReport(dynamic r)async{try{await Api.call('PATCH','/road-reports/'+r['id'].toString()+'/close',{'reason':'manager_review'});await refresh();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
+ @override Widget build(BuildContext context){
+  final valid=locations.where((l)=>l['latitude'] is num&&l['longitude'] is num).toList();
+  final center=valid.isEmpty?const LatLng(33.3152,44.3661):LatLng((valid.first['latitude'] as num).toDouble(),(valid.first['longitude'] as num).toDouble());
+  final hazards=reports.where((r)=>r['details'] is Map&&r['details']['latitude'] is num&&r['details']['longitude'] is num).toList();
+  return Scaffold(appBar:AppBar(title:const Text('خريطة المدير — ملء الشاشة'),actions:[IconButton(onPressed:refresh,icon:const Icon(Icons.refresh))]),body:Stack(children:[
+   FlutterMap(mapController:controller,options:MapOptions(initialCenter:center,initialZoom:valid.isEmpty?11:13,onMapReady:(){ready=true;controller.move(center,valid.isEmpty?11:13);}),children:[
+    TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+    CircleLayer(circles:zones.where((z)=>z['active']==true&&z['latitude'] is num&&z['longitude'] is num).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
+    MarkerLayer(markers:[
+     ...hazards.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();final ic=switch(c){'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,_=>Icons.report_problem};return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>closeReport(r),child:Icon(ic,color:c=='accident'?Colors.red:c=='congestion'?Colors.deepOrange:Colors.amber.shade800,size:34)));}),
+     ...valid.map((l){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();final name=(l['full_name']??l['fullName']??(ds.isEmpty?'سائق':ds.first['full_name']??ds.first['fullName'])??'سائق').toString();final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:116,height:72,child:Column(mainAxisSize:MainAxisSize.min,children:[Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3)),child:const Icon(Icons.motorcycle,color:navy,size:30))]));})
+    ]),
+    const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
+   ]),
+   Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(14)),child:Text('\${drivers.length} موظف • \${valid.length} موقع • \${hazards.length} بلاغ طريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold)))),
+   Positioned(bottom:12,right:12,child:FloatingActionButton.small(heroTag:'manager-full-map-refresh',onPressed:refresh,backgroundColor:orange,foregroundColor:navy,child:const Icon(Icons.refresh)))
+  ]));
+ }
+}
+
 class _DriverFullMapPage extends StatefulWidget {
  const _DriverFullMapPage({required this.current,required this.heading,required this.reports,required this.onReport,required this.onConfirm});
  final Position? current;

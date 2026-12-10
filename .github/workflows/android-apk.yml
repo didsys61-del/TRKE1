@@ -60,14 +60,14 @@ jobs:
           if mirror not in settings_text:
               if "mavenCentral()" not in settings_text:
                   raise SystemExit("Could not find mavenCentral() in Android plugin repositories")
-              settings_text = settings_text.replace("mavenCentral()", mirror + "\\n            mavenCentral()", 1)
+              settings_text = settings_text.replace("mavenCentral()", mirror + "\n            mavenCentral()", 1)
               settings.write_text(settings_text)
 
           root_text = root_gradle.read_text()
           if mirror not in root_text:
               if "mavenCentral()" not in root_text:
                   raise SystemExit("Could not find mavenCentral() in Android project repositories")
-              root_text = root_text.replace("mavenCentral()", mirror + "\\n        mavenCentral()", 1)
+              root_text = root_text.replace("mavenCentral()", mirror + "\n        mavenCentral()", 1)
               root_gradle.write_text(root_text)
 
           print("Configured Google-hosted Maven Central mirror before Maven Central for plugin and project dependencies.")

@@ -848,6 +848,7 @@ class _DriverFullMapPage extends StatefulWidget {
 class _DriverFullMapPageState extends State<_DriverFullMapPage>{
  final MapController controller=MapController();
  Position? position,previousPosition;
+ final List<LatLng> routePoints=[];
  Timer? positionTimer;
  bool ready=false;
  double heading=0;
@@ -867,6 +868,11 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
     final x=math.cos(lat1)*math.sin(lat2)-math.sin(lat1)*math.cos(lat2)*math.cos(dLon);
     heading=(math.atan2(y,x)*180/math.pi+360)%360;
    }
+   if(position!=null&&Geolocator.distanceBetween(position!.latitude,position!.longitude,p.latitude,p.longitude)>2){
+    routePoints.add(LatLng(position!.latitude,position!.longitude));
+    routePoints.add(LatLng(p.latitude,p.longitude));
+    if(routePoints.length>400)routePoints.removeRange(0,routePoints.length-400);
+   }else if(routePoints.isEmpty){routePoints.add(LatLng(p.latitude,p.longitude));}
    previousPosition=position;
    setState(()=>position=p);
    if(ready)controller.move(LatLng(p.latitude,p.longitude),17);
@@ -885,6 +891,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
    body:Stack(children:[
     FlutterMap(mapController:controller,options:MapOptions(initialCenter:center,initialZoom:position==null?11:17,onMapReady:(){ready=true;if(position!=null)controller.move(center,17);}),children:[
      TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+     if(routePoints.length>1)PolylineLayer(polylines:[Polyline(points:routePoints,color:blue,strokeWidth:5)]),
      MarkerLayer(markers:[
       if(position!=null)Marker(point:center,width:76,height:82,child:Column(mainAxisSize:MainAxisSize.min,children:[
        Transform.rotate(angle:heading*math.pi/180,child:const Icon(Icons.motorcycle,color:Color(0xff1261c9),size:48)),
@@ -897,6 +904,13 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      const Icon(Icons.navigation,color:Colors.white),const SizedBox(width:9),Expanded(child:Text(position==null?'بانتظار تحديد موقعك':'الموقع المباشر • \${valid.length} بلاغ على الطريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))),
      Text(position==null?'--':position!.speed.isFinite?'\${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
     ]))),
+    Positioned(right:10,top:92,child:Column(children:[
+     FloatingActionButton.small(heroTag:'driver-fullmap-plus',onPressed:()=>ready?controller.move(center,18):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.add)),
+     const SizedBox(height:6),
+     FloatingActionButton.small(heroTag:'driver-fullmap-minus',onPressed:()=>ready?controller.move(center,15):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.remove)),
+     const SizedBox(height:6),
+     FloatingActionButton.small(heroTag:'driver-fullmap-locate',onPressed:()=>ready?controller.move(center,17):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.my_location))
+    ])),
     Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:Padding(padding:const EdgeInsets.all(8),child:Wrap(alignment:WrapAlignment.center,spacing:5,runSpacing:5,children:[
      for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
       ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()=>widget.onReport(item.value))

@@ -529,7 +529,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
  app.get("/manager/drivers/:id/documents/:slot/image",auth,managerOnly,asyncRoute(async(req,res)=>{
    if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
    const driverId=String(req.params.id||""),slot=String(req.params.slot||"");
-   if(!/^\\d+$/.test(driverId)||!employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
+   if(!/^\d+$/.test(driverId)||!employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
    const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
    if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
    const object=await mediaStore.send(new GetObjectCommand({Bucket:mediaBucket,Key:employeeDocumentKey(driverId,slot)}));

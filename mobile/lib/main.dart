@@ -87,7 +87,7 @@ Future<bool> _queueAndFlushLocation(String token, Map<String,dynamic> point) asy
   } catch (_) { pending=[]; }
   final stamp=point['recordedAt'].toString();
   if(!pending.any((item)=>item['recordedAt']==stamp)) pending.add({'recordedAt':stamp,'payload':point});
-  if(pending.length>1200) pending=pending.sublist(pending.length-1200);
+  if(pending.length>10000) pending=pending.sublist(pending.length-10000);
   await prefs.setString(queueKey,jsonEncode(pending));
   final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
   var sent=0;
@@ -168,7 +168,7 @@ void backgroundTrackingEntry(ServiceInstance service) async {
    }else if(!shiftActive){return;}
    if(!await Geolocator.isLocationServiceEnabled())return;
    final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:20));
-   await _queueAndFlushLocation(token,{'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'speed':position.speed,'heading':position.heading,'recordedAt':DateTime.now().toUtc().toIso8601String()});
+   await _queueAndFlushLocation(token,{'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'speed':position.speed*3.6,'heading':position.heading,'recordedAt':position.timestamp.toUtc().toIso8601String()});
   } catch (_) {
   } finally {sending=false;}
  });

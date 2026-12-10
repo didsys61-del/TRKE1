@@ -368,7 +368,7 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
    const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
    if(!roadReportCategories.has(category)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180)
      return res.status(400).json({error:"نوع البلاغ أو إحداثياته غير صحيحة"});
-   const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
+   const shift=await pool.query("SELECT id,start_at,end_at FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
    if(!shift.rowCount) return res.status(403).json({error:"يمكن إرسال بلاغ الطريق أثناء الشفت النشط فقط"});
    const details={category,latitude,longitude,description:String(req.body?.description||"").trim().slice(0,240)};
    const q=await pool.query("INSERT INTO operational_events(driver_id,actor_id,event_type,severity,details) VALUES($1,$1,'road_report','warning',$2) RETURNING id,driver_id,details,created_at",[req.user.id,JSON.stringify(details)]);
@@ -409,14 +409,18 @@ app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
 }));
 app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
-  const {latitude,longitude,accuracy}=req.body || {};
+  const {latitude,longitude,accuracy,speed,heading,recordedAt:clientRecordedAt,clientSequence}=req.body || {};
   if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180) return res.status(400).json({error:"إحداثيات غير صحيحة"});
+  const parsedRecordedAt=clientRecordedAt?new Date(clientRecordedAt):new Date();
+  if(!Number.isFinite(parsedRecordedAt.getTime())||parsedRecordedAt.getTime()>Date.now()+120000) return res.status(400).json({error:"وقت تسجيل الموقع غير صحيح"});
   await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
   const shift=await pool.query("SELECT id FROM driver_shifts WHERE driver_id=$1 AND status='active' AND start_at<=NOW() AND end_at>NOW() ORDER BY start_at DESC LIMIT 1",[req.user.id]);
   if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
-  const q=await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy) VALUES($1,$2,$3,$4) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null]);
-  const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,recordedAt:q.rows[0].recorded_at};
+  if(parsedRecordedAt<new Date(shift.rows[0].start_at)||parsedRecordedAt>new Date(shift.rows[0].end_at)) return res.status(403).json({error:"نقطة الموقع لا تقع ضمن وقت الشفت الحالي"});
+  const existing=await pool.query("SELECT id,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at=$2 AND latitude=$3 AND longitude=$4 LIMIT 1",[req.user.id,parsedRecordedAt.toISOString(),latitude,longitude]);
+  const q=existing.rowCount?existing:await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy,recorded_at) VALUES($1,$2,$3,$4,$5) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null,parsedRecordedAt.toISOString()]);
+  const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,speed:Number.isFinite(speed)?speed:null,heading:Number.isFinite(heading)?heading:null,clientSequence:Number.isSafeInteger(clientSequence)?clientSequence:null,recordedAt:q.rows[0].recorded_at,receivedAt:new Date().toISOString(),duplicate:Boolean(existing.rowCount)};
   const lateJobs=await pool.query(`SELECT id,title,due_at FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned' AND due_at IS NOT NULL AND due_at<NOW() AND NOT EXISTS(SELECT 1 FROM operational_events e WHERE e.event_type='delivery_late' AND e.details->>'jobId'=delivery_jobs.id::text)`,[req.user.id]);
   for(const job of lateJobs.rows){
     const event=await pool.query("INSERT INTO operational_events(driver_id,event_type,severity,details) VALUES($1,'delivery_late','warning',$2) RETURNING *",[req.user.id,JSON.stringify({jobId:job.id,title:job.title,dueAt:job.due_at})]);
@@ -433,7 +437,7 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
    }
   }
   io.to("managers").emit("driver:location",point);
-  res.status(201).json({location:point});
+  res.status(existing.rowCount?200:201).json({location:point,duplicate:Boolean(existing.rowCount)});
 }));
 app.get("/locations/latest",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT DISTINCT ON (u.id) u.id AS driver_id,u.full_name,l.latitude,l.longitude,l.accuracy,l.recorded_at
@@ -448,6 +452,17 @@ app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)
   let km=0; for(let i=1;i<q.rows.length;i++) km+=distanceKm(q.rows[i-1],q.rows[i]);
   res.json({driverId:Number(req.params.id),points:q.rows.length,distanceKm:Number(km.toFixed(3)),date:new Date().toISOString().slice(0,10)});
 }));
+app.get("/drivers/:id/route-history",auth,managerOnly,asyncRoute(async(req,res)=>{
+  const date=String(req.query.date||new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Baghdad"}));
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ المسار غير صحيح"});
+  const start=new Date(date+"T00:00:00+03:00"),end=new Date(start.getTime()+86400000);
+  if(!Number.isFinite(start.getTime())) return res.status(400).json({error:"تاريخ المسار غير صحيح"});
+  const driver=await pool.query("SELECT id,full_name,username FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
+  const points=await pool.query("SELECT latitude,longitude,accuracy,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC LIMIT 20000",[req.params.id,start.toISOString(),end.toISOString()]);
+  res.json({date,driver:driver.rows[0],points:points.rows,count:points.rowCount});
+}));
+
 app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>{
   const date=String(req.query.date||new Date().toISOString().slice(0,10));
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});

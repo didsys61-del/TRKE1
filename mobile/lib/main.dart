@@ -24,7 +24,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart' as ph;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
 
@@ -1478,7 +1478,7 @@ class _ChatPageState extends State<ChatPage> {
   if(servers.isEmpty) throw Exception('خوادم الاتصال غير متاحة حالياً');
   peer=await createPeerConnection({'iceServers':servers,'iceCandidatePoolSize':10,'sdpSemantics':'unified-plan'});
   remoteDescriptionSet=false;
-  final microphone=await Permission.microphone.request();
+  final microphone=await ph.Permission.microphone.request();
   if(!microphone.isGranted){
    if(microphone.isPermanentlyDenied)throw Exception('إذن الميكروفون مرفوض نهائياً. افتح إعدادات التطبيق واسمح باستخدام الميكروفون.');
    throw Exception('يجب السماح باستخدام الميكروفون لإجراء المكالمات الصوتية.');

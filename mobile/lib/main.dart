@@ -30,8 +30,8 @@ import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
 // Release 1.7.14: synchronized community road reports on manager and driver maps.
-const String trke1Version = '1.7.16';
-const int trke1BuildNumber = 36;
+const String trke1Version = '1.7.17';
+const int trke1BuildNumber = 37;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -1785,9 +1785,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  Row(children:[Expanded(child:OutlinedButton.icon(onPressed:openWhatsApp,icon:const Icon(Icons.chat,color:Color(0xff25D366)),label:const Text('فتح الواتساب'),style:OutlinedButton.styleFrom(foregroundColor:Color(0xff25D366)))),const SizedBox(width:10),Expanded(child:OutlinedButton.icon(onPressed:callManager,icon:const Icon(Icons.call),label:const Text('اتصال بالمدير')))]),
  const SizedBox(height:10),
  Row(children:[
-  Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة'))),
-  const SizedBox(width:10),
-  Expanded(child:OutlinedButton.icon(style:OutlinedButton.styleFrom(foregroundColor:Colors.deepOrange,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:reportRoadHazard,icon:const Icon(Icons.report_problem_outlined),label:const Text('بلاغ خطر طريق')))
+  Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة')))
  ]),
 
  Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText))),IconButton(tooltip:'تحديث البلاغات',onPressed:loadRoadReports,icon:Icon(Icons.refresh,color:blue))]),

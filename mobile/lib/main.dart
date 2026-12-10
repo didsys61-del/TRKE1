@@ -980,7 +980,7 @@ class _EmployeeDocumentsPageState extends State<EmployeeDocumentsPage>{
   showDialog(context:context,builder:(ctx)=>Dialog(
    insetPadding:const EdgeInsets.all(12),
    child:Stack(children:[
-    InteractiveViewer(minScale:0.7,maxScale:5,child:Image.network(url,fit:BoxFit.contain,width:double.infinity)),
+    InteractiveViewer(minScale:0.7,maxScale:5,child:Image.network(apiBase+url,headers:Api.headers,fit:BoxFit.contain,width:double.infinity)),
     Positioned(top:4,left:4,child:IconButton(onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close,color:Colors.white),style:IconButton.styleFrom(backgroundColor:Colors.black54))),
    ]),
   ));
@@ -1009,7 +1009,7 @@ class _EmployeeDocumentsPageState extends State<EmployeeDocumentsPage>{
            onTap:documents[slot.key] is Map && (documents[slot.key]['url']??'').toString().isNotEmpty?()=>preview(documents[slot.key]['url'].toString()):null,
            child:Container(height:170,decoration:BoxDecoration(color:dark?const Color(0xff111827):const Color(0xfff1f4f8),borderRadius:BorderRadius.circular(12)),clipBehavior:Clip.antiAlias,
             child:documents[slot.key] is Map && (documents[slot.key]['url']??'').toString().isNotEmpty
-             ? Image.network(documents[slot.key]['url'].toString(),fit:BoxFit.contain,loadingBuilder:(c,w,p)=>p==null?w:const Center(child:CircularProgressIndicator()),errorBuilder:(_,__,___)=>const Center(child:Icon(Icons.broken_image_outlined,size:38,color:Colors.grey)))
+             ? Image.network(apiBase+documents[slot.key]['url'].toString(),headers:Api.headers,fit:BoxFit.contain,loadingBuilder:(c,w,p)=>p==null?w:const Center(child:CircularProgressIndicator()),errorBuilder:(_,__,___)=>const Center(child:Icon(Icons.broken_image_outlined,size:38,color:Colors.grey)))
              : const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.add_photo_alternate_outlined,size:38,color:Colors.grey),SizedBox(height:6),Text('لم تتم إضافة الصورة بعد',style:TextStyle(color:Colors.grey))])),
            ),
           ),

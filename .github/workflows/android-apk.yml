@@ -39,6 +39,26 @@ jobs:
           cache-cleanup: on-success
       - name: Generate Android platform files
         run: flutter create --platforms=android .
+      - name: Configure verified Gradle distribution mirror
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")
+          if not wrapper.is_file():
+              raise SystemExit("Gradle wrapper properties were not generated")
+          source = wrapper.read_text()
+          url = "https\\://mirrors.aliyun.com/gradle/distributions/v9.5.0/gradle-9.5.0-bin.zip"
+          source, count = re.subn(r"(?m)^distributionUrl=.*$", "distributionUrl=" + url, source, count=1)
+          if count != 1:
+              raise SystemExit("Could not locate Gradle distributionUrl")
+          checksum = "distributionSha256Sum=553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746"
+          source = re.sub(r"(?m)^distributionSha256Sum=.*\\n?", "", source)
+          wrapper.write_text(source.rstrip() + "\\n" + checksum + "\\n")
+          print("Pinned Gradle 9.5.0 binary distribution to verified mirror with official SHA-256.")
+          PY
+          curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 3 --head "https://mirrors.aliyun.com/gradle/distributions/v9.5.0/gradle-9.5.0-bin.zip"
       - name: Configure Google-hosted Maven Central mirror
         run: |
           python3 - <<'PY'
@@ -237,7 +257,7 @@ jobs:
 
           print(f"Installed WorkManager/Room R8 keep rules via {gradle}")
           print("OneSignal 5.6.5 startup compatibility rules are ready for the release build.")
-          print("Building TRKE1 version 1.7.12+32.")
+          print("Building TRKE1 version 1.7.16+36.")
           PY
       - name: Verify the release signing configuration without Gradle signingReport
         env:

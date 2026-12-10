@@ -115,47 +115,57 @@ void backgroundTrackingEntry(ServiceInstance service) async {
  await notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(alertChannel);
  Timer? timer;
  bool sending=false;
+ int maintenanceTick=0;
+ bool shiftActive=false;
  service.on('stopTracking').listen((_) {timer?.cancel();service.invoke('trackingStopped');service.stopSelf();});
  final storage=const FlutterSecureStorage();
  timer=Timer.periodic(const Duration(seconds:5),(t) async {
   if(sending)return;
   sending=true;
+  maintenanceTick++;
   try {
    final prefs=await SharedPreferences.getInstance();
    if(!(prefs.getBool('trke1_bg_tracking_active')??false)){t.cancel();service.stopSelf();return;}
    final token=await storage.read(key:'trke1_session_token');
    if(token==null||token.isEmpty){t.cancel();service.stopSelf();return;}
    final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
-   final messagesResponse=await http.get(Uri.parse(apiBase+'/messages'),headers:headers).timeout(const Duration(seconds:15));
-   if(messagesResponse.statusCode==200){
-    final userId=_notificationUserIdFromToken(token);
-    final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
-    final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
-    if(userId!=null){
-     final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
-     final last=prefs.getInt('trke1_last_notified_message_id');
-     if(last==null){
-      await prefs.setInt('trke1_last_notified_message_id',newest);
-     }else{
-      for(final message in messages){
-       final id=int.tryParse((message['id']??'').toString())??0;
-       final recipient=int.tryParse((message['recipient_id']??'').toString());
-       if(id>last&&recipient==userId&&message['read_at']==null){
-        final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
-        if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
+   if(maintenanceTick%6==1){
+    final messagesResponse=await http.get(Uri.parse(apiBase+'/messages'),headers:headers).timeout(const Duration(seconds:15));
+    if(messagesResponse.statusCode==200){
+     final userId=_notificationUserIdFromToken(token);
+     final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
+     final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
+     if(userId!=null){
+      final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
+      final last=prefs.getInt('trke1_last_notified_message_id');
+      if(last==null){
+       await prefs.setInt('trke1_last_notified_message_id',newest);
+      }else{
+       for(final message in messages){
+        final id=int.tryParse((message['id']??'').toString())??0;
+        final recipient=int.tryParse((message['recipient_id']??'').toString());
+        if(id>last&&recipient==userId&&message['read_at']==null){
+         final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
+         if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
+        }
        }
+       if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
       }
-      if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
      }
     }
+ 
    }
-   final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
-   if(shiftResponse.statusCode>=400)return;
-   final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
-   final shiftRow=shiftData['shift'];
-   final endAt=shiftRow is Map?DateTime.tryParse((shiftRow['end_at']??'').toString()):null;
-   final active=shiftRow is Map && shiftRow['status']=='active' && endAt!=null && endAt.isAfter(DateTime.now().toUtc());
-   if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
+   if(maintenanceTick%3==1){
+    final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
+    if(shiftResponse.statusCode>=400)return;
+    final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
+    final shiftRow=shiftData['shift'];
+    final endAt=shiftRow is Map?DateTime.tryParse((shiftRow['end_at']??'').toString()):null;
+    final active=shiftRow is Map && shiftRow['status']=='active' && endAt!=null && endAt.isAfter(DateTime.now().toUtc());
+    shiftActive=active;
+    if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
+ 
+   }else if(!shiftActive){return;}
    if(!await Geolocator.isLocationServiceEnabled())return;
    final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:20));
    await _queueAndFlushLocation(token,{'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'speed':position.speed,'heading':position.heading,'recordedAt':DateTime.now().toUtc().toIso8601String()});
@@ -1826,7 +1836,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
    if(permission!=LocationPermission.always)throw Exception('يلزم اختيار «السماح طوال الوقت» لتفعيل التتبع عند إطفاء الشاشة');
   }
  }
- Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{await ensureLocationPermissions();await startBackgroundTracking();setState(()=>{tracking=true,status='التتبع يعمل في الخلفية طوال مدة الشفت'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await _queueAndFlushLocation(Api.token!,{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy,'speed':v.speed,'heading':v.heading,'recordedAt':DateTime.now().toUtc().toIso8601String()});final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:5),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await _queueAndFlushLocation(Api.token!,{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy,'speed':v.speed,'heading':v.heading,'recordedAt':DateTime.now().toUtc().toIso8601String()});final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
+ Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{await ensureLocationPermissions();await startBackgroundTracking();setState(()=>{tracking=true,status='التتبع يعمل في الخلفية طوال مدة الشفت'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:5),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('هل أنت متأكد من إنهاء الشفت؟'),content:const Text('سيتم إنهاء دوامك وإيقاف التتبع بعد التأكيد.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('تأكيد إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS والتتبع في الخلفية.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
  Future<void> openWhatsApp()async{final uri=Uri.parse('whatsapp://send');try{final ok=await launchUrl(uri,mode:LaunchMode.externalApplication);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب؛ تأكد من تثبيته على الهاتف.')));}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب؛ تأكد من تثبيته على الهاتف.')));}}
  Future<void> callManager()async{final phone=MANAGER_PHONE.trim();if(phone.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أضف رقم المدير في الثابت MANAGER_PHONE أعلى الملف أولاً.')));return;}final uri=Uri(scheme:'tel',path:phone);try{final ok=await launchUrl(uri,mode:LaunchMode.externalApplication);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح تطبيق الاتصال.')));}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح تطبيق الاتصال.')));}}

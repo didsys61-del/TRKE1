@@ -851,9 +851,33 @@ class _ManagerFullMapPage extends StatefulWidget {
 class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
  final MapController controller=MapController();
  List<dynamic> drivers=[],locations=[],zones=[],reports=[];
- Timer? timer;bool loading=false,ready=false;
- @override void initState(){super.initState();refresh();timer=Timer.periodic(const Duration(seconds:5),(_)=>refresh());}
- @override void dispose(){timer?.cancel();super.dispose();}
+ Timer? timer;io.Socket? socket;bool loading=false,ready=false;
+ @override void initState(){
+  super.initState();
+  refresh();
+  timer=Timer.periodic(const Duration(seconds:30),(_)=>refresh());
+  socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
+  socket!.on('driver:location',(v){
+   if(!mounted||v is! Map)return;
+   final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'accuracy':v['accuracy'],'heading':v['heading'],'speed':v['speed'],'recorded_at':v['recordedAt']};
+   final index=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());
+   setState(()=>index<0?locations=[...locations,row]:locations[index]=row);
+  });
+  socket!.connect();
+ }
+ @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
+ Future<void> _openDriverHistory(dynamic driver)async{
+  try{
+   final now=baghdadNow();
+   final date='${now.year.toString().padLeft(4,'0')}-${now.month.toString().padLeft(2,'0')}-${now.day.toString().padLeft(2,'0')}';
+   final result=await Api.call('GET','/drivers/${driver['id']}/route-history?date=$date');
+   final rows=List<dynamic>.from(result['points']??[]);
+   final points=rows.where((p)=>p['latitude'] is num&&p['longitude'] is num).map((p)=>LatLng((p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())).toList();
+   if(!mounted)return;
+   if(points.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد نقاط مسجلة لهذا السائق اليوم.')));return;}
+   await Navigator.push(context,MaterialPageRoute(builder:(_)=>DriverRouteReplayPage(driverName:(driver['full_name']??driver['fullName']??'السائق').toString(),date:date,points:points)));
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحميل سجل الحركة: ${e.toString().replaceFirst('Exception: ','')}')));}
+ }
  Future<void> refresh()async{
   if(loading)return;loading=true;
   try{
@@ -875,7 +899,7 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
     CircleLayer(circles:zones.where((z)=>z['active']==true&&z['latitude'] is num&&z['longitude'] is num).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
     MarkerLayer(markers:[
      ...hazards.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();final ic=switch(c){'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,_=>Icons.report_problem};return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>closeReport(r),child:Icon(ic,color:c=='accident'?Colors.red:c=='congestion'?Colors.deepOrange:Colors.amber.shade800,size:34)));}),
-     ...valid.map((l){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();final name=(l['full_name']??l['fullName']??(ds.isEmpty?'سائق':ds.first['full_name']??ds.first['fullName'])??'سائق').toString();final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:116,height:72,child:Column(mainAxisSize:MainAxisSize.min,children:[Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3)),child:const Icon(Icons.motorcycle,color:navy,size:30))]));})
+     ...valid.map((l){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();final name=(l['full_name']??l['fullName']??(ds.isEmpty?'سائق':ds.first['full_name']??ds.first['fullName'])??'سائق').toString();final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:116,height:72,child:GestureDetector(onTap:()=>_openDriverHistory(ds.isEmpty?{'id':l['driver_id'],'full_name':name}:ds.first),child:Column(mainAxisSize:MainAxisSize.min,children:[Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),Container(width:50,height:50,decoration:BoxDecoration(gradient:LinearGradient(colors:old?[Colors.deepOrange.shade300,Colors.deepOrange.shade900]:[const Color(0xffffd166),orange]),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.28),blurRadius:8,offset:const Offset(0,3))]),child:Transform.rotate(angle:((l['heading'] is num?(l['heading'] as num).toDouble():0)*math.pi/180),child:const Icon(Icons.motorcycle,color:navy,size:31)))]));})
     ]),
     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
    ]),
@@ -889,6 +913,54 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
    ])),
    Positioned(bottom:12,right:12,child:FloatingActionButton.small(heroTag:'manager-full-map-refresh',onPressed:refresh,backgroundColor:orange,foregroundColor:navy,child:const Icon(Icons.refresh)))
   ]));
+ }
+}
+
+
+class DriverRouteReplayPage extends StatefulWidget{
+ const DriverRouteReplayPage({super.key,required this.driverName,required this.date,required this.points});
+ final String driverName,date;final List<LatLng> points;
+ @override State<DriverRouteReplayPage> createState()=>_DriverRouteReplayPageState();
+}
+class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
+ final MapController controller=MapController();
+ Timer? timer;int index=0;bool playing=false,ready=false;
+ @override void dispose(){timer?.cancel();super.dispose();}
+ void togglePlayback(){
+  if(playing){timer?.cancel();setState(()=>playing=false);return;}
+  if(index>=widget.points.length-1)setState(()=>index=0);
+  setState(()=>playing=true);
+  timer=Timer.periodic(const Duration(milliseconds:450),(_){
+   if(!mounted)return;
+   if(index>=widget.points.length-1){timer?.cancel();setState(()=>playing=false);return;}
+   setState(()=>index++);
+   if(ready)controller.move(widget.points[index],16);
+  });
+ }
+ @override Widget build(BuildContext context){
+  final visible=widget.points.take(index+1).toList();
+  final current=widget.points[index];
+  final start=widget.points.first,end=widget.points.last;
+  return Scaffold(
+   appBar:AppBar(title:Text('سجل حركة ${widget.driverName}'),subtitle:Text(widget.date)),
+   body:Column(children:[
+    Expanded(child:FlutterMap(mapController:controller,options:MapOptions(initialCenter:start,initialZoom:15,onMapReady:(){ready=true;controller.fitCamera(CameraFit.coordinates(coordinates:widget.points,minZoom:12,maxZoom:17,padding:const EdgeInsets.all(36)));}),children:[
+     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+     if(visible.length>1)PolylineLayer(polylines:[Polyline(points:visible,color:blue,strokeWidth:5)]),
+     MarkerLayer(markers:[
+      Marker(point:start,width:38,height:38,child:const Icon(Icons.trip_origin,color:Colors.green,size:30)),
+      Marker(point:end,width:38,height:38,child:const Icon(Icons.flag_circle,color:Colors.red,size:32)),
+      Marker(point:current,width:54,height:58,child:Container(decoration:BoxDecoration(color:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:7)]),child:const Icon(Icons.motorcycle,color:navy,size:31)))
+     ]),
+     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
+    ])),
+    Container(padding:const EdgeInsets.fromLTRB(16,12,16,20),decoration:BoxDecoration(color:Theme.of(context).cardColor,borderRadius:const BorderRadius.vertical(top:Radius.circular(20)),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.08),blurRadius:12)]),child:Column(children:[
+     Row(children:[Text('بداية المسار',style:TextStyle(color:Colors.green.shade700,fontWeight:FontWeight.bold)),const Spacer(),Text('${index+1} / ${widget.points.length}',style:const TextStyle(fontWeight:FontWeight.bold)),const Spacer(),const Text('نهاية المسار',style:TextStyle(color:Colors.red,fontWeight:FontWeight.bold))]),
+     Slider(value:index.toDouble(),min:0,max:(widget.points.length-1).clamp(1,widget.points.length-1).toDouble(),onChanged:(v){timer?.cancel();setState(()=>{index=v.round(),playing=false});if(ready)controller.move(widget.points[index],16);}),
+     Row(children:[IconButton.filled(onPressed:togglePlayback,icon:Icon(playing?Icons.pause:Icons.play_arrow)),const SizedBox(width:10),Expanded(child:Text(playing?'تتم إعادة تشغيل حركة السائق':'حرّك المؤشر لمراجعة المسار',textAlign:TextAlign.right)),Text('${(index/(widget.points.length-1).clamp(1,widget.points.length-1)*100).round()}%')])
+    ]))
+   ])
+  );
  }
 }
 

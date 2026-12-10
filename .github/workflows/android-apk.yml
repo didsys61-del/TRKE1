@@ -34,8 +34,45 @@ jobs:
           channel: stable
           flutter-version: '3.50.2'
           cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: on-success
       - name: Generate Android platform files
         run: flutter create --platforms=android .
+      - name: Configure Google-hosted Maven Central mirror
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }'
+          settings = Path("android/settings.gradle.kts")
+          root_gradle = Path("android/build.gradle.kts")
+
+          if not settings.is_file():
+              raise SystemExit("Generated Android settings.gradle.kts was not found")
+          if not root_gradle.is_file():
+              raise SystemExit("Generated Android root build.gradle.kts was not found")
+
+          settings_text = settings.read_text()
+          if "pluginManagement" not in settings_text or "repositories" not in settings_text:
+              raise SystemExit("Unexpected Android settings.gradle.kts structure; refusing to patch repositories")
+
+          if mirror not in settings_text:
+              if "mavenCentral()" not in settings_text:
+                  raise SystemExit("Could not find mavenCentral() in Android plugin repositories")
+              settings_text = settings_text.replace("mavenCentral()", mirror + "\\n            mavenCentral()", 1)
+              settings.write_text(settings_text)
+
+          root_text = root_gradle.read_text()
+          if mirror not in root_text:
+              if "mavenCentral()" not in root_text:
+                  raise SystemExit("Could not find mavenCentral() in Android project repositories")
+              root_text = root_text.replace("mavenCentral()", mirror + "\\n        mavenCentral()", 1)
+              root_gradle.write_text(root_text)
+
+          print("Configured Google-hosted Maven Central mirror before Maven Central for plugin and project dependencies.")
+          PY
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --head "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.2.20/kotlin-gradle-plugins-bom-2.2.20.pom"
       - name: Configure persistent Android release signing when credentials are available
         id: signing
         env:

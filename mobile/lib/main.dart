@@ -30,8 +30,8 @@ import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
 // Release 1.7.14: synchronized community road reports on manager and driver maps.
-const String trke1Version = '1.7.16';
-const int trke1BuildNumber = 36;
+const String trke1Version = '1.7.17';
+const int trke1BuildNumber = 37;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -1682,14 +1682,6 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
    if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor:Colors.red,content:Text('تم إرسال الاستغاثة إلى الإدارة. حاول الاتصال بها أيضاً إذا كان الخطر فورياً.')));
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال الاستغاثة: ${e.toString().replaceFirst('Exception: ','')}')));}
  }
-   Future<void> reportRoadHazard()async{
-   final kind=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-    const Padding(padding:EdgeInsets.all(16),child:Text('ما نوع البلاغ على الطريق؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
-    for(final item in const <MapEntry<String,String>>[MapEntry('حفرة في الطريق','pothole'),MapEntry('مطب غير معلّم','speed_bump'),MapEntry('طريق متضرر أو مكسّر','damaged_road'),MapEntry('عائق على الطريق','obstacle'),MapEntry('ازدحام مروري','congestion'),MapEntry('حادث مروري','accident'),MapEntry('طريق مغلق','closed_road')])
-     ListTile(leading:const Icon(Icons.warning_amber_rounded,color:Colors.deepOrange),title:Text(item.key,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.value))
-   ])));
-   if(kind!=null)await sendRoadReport(kind);
-  }
   Future<void> sendRoadReport(String kind)async{
    try{
     final p=await _getReportPosition();
@@ -1785,12 +1777,10 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  Row(children:[Expanded(child:OutlinedButton.icon(onPressed:openWhatsApp,icon:const Icon(Icons.chat,color:Color(0xff25D366)),label:const Text('فتح الواتساب'),style:OutlinedButton.styleFrom(foregroundColor:Color(0xff25D366)))),const SizedBox(width:10),Expanded(child:OutlinedButton.icon(onPressed:callManager,icon:const Icon(Icons.call),label:const Text('اتصال بالمدير')))]),
  const SizedBox(height:10),
  Row(children:[
-  Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة'))),
-  const SizedBox(width:10),
-  Expanded(child:OutlinedButton.icon(style:OutlinedButton.styleFrom(foregroundColor:Colors.deepOrange,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:reportRoadHazard,icon:const Icon(Icons.report_problem_outlined),label:const Text('بلاغ خطر طريق')))
+  Expanded(child:FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:Colors.red,foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(vertical:13)),onPressed:sendEmergencyAlert,icon:const Icon(Icons.sos),label:const Text('استغاثة طارئة')))
  ]),
 
- Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText))),IconButton(tooltip:'تحديث البلاغات',onPressed:loadRoadReports,icon:Icon(Icons.refresh,color:blue))]),
+ Row(children:[Expanded(child:Text('مركز الطريق والبلاغات',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)))]),
  Row(children:[
   Expanded(child:_driverActionCard(icon:Icons.map_outlined,title:'الخريطة',subtitle:'موقعي والبلاغات',color:blue,onTap:(){final target=_driverMapKey.currentContext;if(target!=null)Scrollable.ensureVisible(target,duration:const Duration(milliseconds:450),curve:Curves.easeInOut);})),
   const SizedBox(width:8),

@@ -8,7 +8,7 @@ import { Server } from "socket.io";
 import rateLimit from "express-rate-limit";
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac } from "node:crypto";
 
 const { Pool } = pg;
 const app = express();
@@ -506,7 +506,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
 
  // Private employee identity documents: manager-only API, private S3 objects, no database/schema changes.
  const employeeDocumentSlots = new Set(["national_front","national_back","residence_front","residence_back"]);
- const employeeDocumentKey = (driverId,slot) => `employee-documents/${driverId}/${slot}`;
+ const employeeDocumentKey = (driverId,slot) => `employee-documents/${createHmac("sha256",JWT_SECRET).update(`${driverId}:${slot}`).digest("hex")}`;
  app.get("/manager/drivers/:id/documents",auth,managerOnly,asyncRoute(async(req,res)=>{
    if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
    const driverId=String(req.params.id||"");
@@ -518,14 +518,27 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
      try{
        const key=employeeDocumentKey(driverId,slot);
        const head=await mediaStore.send(new HeadObjectCommand({Bucket:mediaBucket,Key:key}));
-       const url=await getSignedUrl(mediaStore,new GetObjectCommand({Bucket:mediaBucket,Key:key}),{expiresIn:600});
-       documents[slot]={url,contentType:head.ContentType||"image/jpeg"};
+       documents[slot]={url:`/manager/drivers/${driverId}/documents/${slot}/image`,contentType:head.ContentType||"image/jpeg"};
      }catch(error){
        if(error?.$metadata?.httpStatusCode!==404 && error?.name!=="NotFound") throw error;
        documents[slot]=null;
      }
    }));
    res.json({driver:driver.rows[0],documents});
+ }));
+ app.get("/manager/drivers/:id/documents/:slot/image",auth,managerOnly,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
+   const driverId=String(req.params.id||""),slot=String(req.params.slot||"");
+   if(!/^\\d+$/.test(driverId)||!employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
+   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
+   const object=await mediaStore.send(new GetObjectCommand({Bucket:mediaBucket,Key:employeeDocumentKey(driverId,slot)}));
+   res.setHeader("Content-Type",object.ContentType||"application/octet-stream");
+   res.setHeader("Cache-Control","private, no-store, max-age=0");
+   if(object.ContentLength!=null) res.setHeader("Content-Length",String(object.ContentLength));
+   if(!object.Body||typeof object.Body.pipe!=="function") return res.status(502).json({error:"تعذر قراءة صورة المستند"});
+   object.Body.on("error",error=>{console.error("private employee document stream failed",error);if(!res.headersSent)res.status(502);res.end();});
+   object.Body.pipe(res);
  }));
  app.post("/manager/drivers/:id/documents/presign",auth,managerOnly,asyncRoute(async(req,res)=>{
    if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});

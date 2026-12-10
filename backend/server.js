@@ -6,9 +6,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Server } from "socket.io";
 import rateLimit from "express-rate-limit";
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac } from "node:crypto";
 
 const { Pool } = pg;
 const app = express();
@@ -130,11 +130,11 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.14",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 34),
-  downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
+  version: "1.7.16",
+  buildNumber: 36,
+  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/download/v1.7.16/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "إضافة بلاغات الطريق المجتمعية ومزامنتها على خريطتي المدير والموظف، مع تحسينات عامة."
+  releaseNotes: "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 
@@ -500,6 +500,56 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    const getCommand=new GetObjectCommand({Bucket:mediaBucket,Key:key});
    const readUrl=await getSignedUrl(mediaStore,getCommand,{expiresIn:604800});
    res.json({uploadUrl,publicUrl:readUrl,key,expiresIn:300,readUrlExpiresIn:604800});
+ }));
+
+ // Private employee identity documents: manager-only API, private S3 objects, no database/schema changes.
+ const employeeDocumentSlots = new Set(["national_front","national_back","residence_front","residence_back"]);
+ const employeeDocumentKey = (driverId,slot) => `employee-documents/${createHmac("sha256",JWT_SECRET).update(`${driverId}:${slot}`).digest("hex")}`;
+ app.get("/manager/drivers/:id/documents",auth,managerOnly,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
+   const driverId=String(req.params.id||"");
+   if(!/^\d+$/.test(driverId)) return res.status(400).json({error:"رقم الموظف غير صالح"});
+   const driver=await pool.query("SELECT id,full_name FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
+   const documents={};
+   await Promise.all([...employeeDocumentSlots].map(async(slot)=>{
+     try{
+       const key=employeeDocumentKey(driverId,slot);
+       const head=await mediaStore.send(new HeadObjectCommand({Bucket:mediaBucket,Key:key}));
+       documents[slot]={url:`/manager/drivers/${driverId}/documents/${slot}/image`,contentType:head.ContentType||"image/jpeg"};
+     }catch(error){
+       if(error?.$metadata?.httpStatusCode!==404 && error?.name!=="NotFound") throw error;
+       documents[slot]=null;
+     }
+   }));
+   res.json({driver:driver.rows[0],documents});
+ }));
+ app.get("/manager/drivers/:id/documents/:slot/image",auth,managerOnly,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
+   const driverId=String(req.params.id||""),slot=String(req.params.slot||"");
+   if(!/^\d+$/.test(driverId)||!employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
+   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
+   const object=await mediaStore.send(new GetObjectCommand({Bucket:mediaBucket,Key:employeeDocumentKey(driverId,slot)}));
+   res.setHeader("Content-Type",object.ContentType||"application/octet-stream");
+   res.setHeader("Cache-Control","private, no-store, max-age=0");
+   if(object.ContentLength!=null) res.setHeader("Content-Length",String(object.ContentLength));
+   if(!object.Body||typeof object.Body.pipe!=="function") return res.status(502).json({error:"تعذر قراءة صورة المستند"});
+   object.Body.on("error",error=>{console.error("private employee document stream failed",error);if(!res.headersSent)res.status(502);res.end();});
+   object.Body.pipe(res);
+ }));
+ app.post("/manager/drivers/:id/documents/presign",auth,managerOnly,asyncRoute(async(req,res)=>{
+   if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
+   const driverId=String(req.params.id||""),slot=String(req.body?.slot||""),contentType=String(req.body?.contentType||"");
+   const size=Number(req.body?.size);
+   if(!/^\d+$/.test(driverId) || !employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
+   if(!["image/jpeg","image/png","image/webp"].includes(contentType) || !Number.isFinite(size) || size<1 || size>10*1024*1024)
+     return res.status(400).json({error:"يسمح بصور JPG أو PNG أو WEBP حتى 10 ميغابايت"});
+   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
+   const key=employeeDocumentKey(driverId,slot);
+   const uploadUrl=await getSignedUrl(mediaStore,new PutObjectCommand({Bucket:mediaBucket,Key:key,ContentType:contentType}),{expiresIn:300});
+   res.json({uploadUrl,expiresIn:300});
  }));
  app.get("/calls/ice",auth,asyncRoute(async(_req,res)=>{
  const stunServers=[

@@ -1,7 +1,7 @@
 name: trke1
 description: Delivery fleet tracking app
 publish_to: "none"
-version: 1.7.14+34
+version: 1.7.16+36
 environment:
   sdk: ">=3.4.0 <4.0.0"
 dependencies:
@@ -23,6 +23,7 @@ dependencies:
   path_provider: ^2.1.5
   open_filex: ^5.0.0
   flutter_webrtc: ^0.12.5
+  permission_handler: ^12.0.3
   flutter_background_service: ^5.1.0
   flutter_background_service_android: ^6.3.0
   flutter_local_notifications: ^18.0.1

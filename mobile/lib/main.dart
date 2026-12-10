@@ -1,4 +1,4 @@
-// TRKE1 final release candidate 1.7.16+36: manager/driver full-screen maps and road safety reporting.
+// TRKE1 final release candidate 1.7.16+36: full-screen maps, road safety, voice calls and private employee documents.
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:convert';

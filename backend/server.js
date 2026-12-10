@@ -132,7 +132,7 @@ const distanceKm = (a,b) => {
 app.get("/app/version", (_req,res)=>res.json({
   version: "1.7.16",
   buildNumber: 36,
-  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
+  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/download/v1.7.16/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
   releaseNotes: "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
 }));

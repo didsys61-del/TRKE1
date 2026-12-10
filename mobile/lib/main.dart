@@ -606,7 +606,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
      final t=baghdadDateTime(l['recorded_at']);
      final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();
      final old=t==null||baghdadNow().difference(t!).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
-     final name=(l['full_name']??'سائق').toString();
+     final name=(l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'سائق').toString();
      return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:124,height:76,child:GestureDetector(onTap:(){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();if(ds.isNotEmpty)showDriverDetails(ds.first,location:l);},child:Column(mainAxisSize:MainAxisSize.min,children:[
       Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
       Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:const Icon(Icons.motorcycle,color:navy,size:30)),
@@ -1370,22 +1370,24 @@ class _DriverState extends State<DriverPage> with SingleTickerProviderStateMixin
    if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor:Colors.red,content:Text('تم إرسال الاستغاثة إلى الإدارة. حاول الاتصال بها أيضاً إذا كان الخطر فورياً.')));
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال الاستغاثة: ${e.toString().replaceFirst('Exception: ','')}')));}
  }
- Future<void> reportRoadHazard()async{
-  final kind=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-   const Padding(padding:EdgeInsets.all(16),child:Text('ما نوع البلاغ على الطريق؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
-   for(final item in const <MapEntry<String,String>>[MapEntry('حفرة في الطريق','pothole'),MapEntry('مطب غير معلّم','speed_bump'),MapEntry('طريق متضرر أو مكسّر','damaged_road'),MapEntry('عائق على الطريق','obstacle'),MapEntry('ازدحام مروري','congestion'),MapEntry('حادث مروري','accident'),MapEntry('طريق مغلق','closed_road')])
-    ListTile(leading:const Icon(Icons.warning_amber_rounded,color:Colors.deepOrange),title:Text(item.key,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.value))
-  ])));
-  if(kind==null)return;
-  try{
-   final p=await _getReportPosition();
-   if(p==null){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر تحديد موقع البلاغ. فعّل GPS وحاول مجدداً.')));return;}
-   await Api.call('POST','/road-reports',{'category':kind,'latitude':p.latitude,'longitude':p.longitude});
-   await loadRoadReports();
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم نشر البلاغ على خريطتي الموظف والمدير.')));
-  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال البلاغ: ${e.toString().replaceFirst('Exception: ','')}')));}
- }
- Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
+   Future<void> reportRoadHazard()async{
+   final kind=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+    const Padding(padding:EdgeInsets.all(16),child:Text('ما نوع البلاغ على الطريق؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
+    for(final item in const <MapEntry<String,String>>[MapEntry('حفرة في الطريق','pothole'),MapEntry('مطب غير معلّم','speed_bump'),MapEntry('طريق متضرر أو مكسّر','damaged_road'),MapEntry('عائق على الطريق','obstacle'),MapEntry('ازدحام مروري','congestion'),MapEntry('حادث مروري','accident'),MapEntry('طريق مغلق','closed_road')])
+     ListTile(leading:const Icon(Icons.warning_amber_rounded,color:Colors.deepOrange),title:Text(item.key,textAlign:TextAlign.right),onTap:()=>Navigator.pop(ctx,item.value))
+   ])));
+   if(kind!=null)await sendRoadReport(kind);
+  }
+  Future<void> sendRoadReport(String kind)async{
+   try{
+    final p=await _getReportPosition();
+    if(p==null){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر تحديد موقع البلاغ. فعّل GPS وحاول مجدداً.')));return;}
+    await Api.call('POST','/road-reports',{'category':kind,'latitude':p.latitude,'longitude':p.longitude});
+    await loadRoadReports();
+    if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم نشر بلاغ ${_roadReportLabel(kind)} على خريطتي الموظف والمدير.')));
+   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر إرسال البلاغ: ${e.toString().replaceFirst('Exception: ','')}')));}
+  }
+Future<void> loadShift()async{if(loadingShift)return;loadingShift=true;try{final r=await Api.call('GET','/shift/current');if(!mounted)return;final next=r['shift']==null?null:Map<String,dynamic>.from(r['shift']);setState(()=>shift=next);if(tracking&&(next==null||next['status']!='active'))await stopGps('انتهى الشفت وتوقف GPS تلقائياً');if(next?['status']=='active'&&shiftStart!=null&&!now.isBefore(shiftStart!)&&!tracking&&mounted){setState(()=>status='بدأ دوامك، جارٍ تفعيل التتبع تلقائياً');await toggle();}}catch(e){if(mounted)setState(()=>status='تعذر تحميل الشفت: '+e.toString().replaceFirst('Exception: ',''));}finally{loadingShift=false;}}
  Future<void> requestShift()async{final today=baghdadNow();final date=await showDatePicker(context:context,initialDate:today.add(const Duration(days:1)),firstDate:today,lastDate:today.add(const Duration(days:30)));if(date==null||!mounted)return;final time=await showTimePicker(context:context,initialTime:const TimeOfDay(hour:9,minute:0));if(time==null||!mounted)return;final start=DateTime(date.year,date.month,date.day,time.hour,time.minute);final end=start.add(const Duration(hours:8));try{await Api.call('POST','/shift/request',{'startAt':baghdadToUtc(start).toIso8601String(),'endAt':baghdadToUtc(end).toIso8601String()});if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إرسال طلب الدوام إلى الإدارة للموافقة')));await loadShift();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}}
 Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat?.cancel();heartbeat=null;await stopBackgroundTracking();if(mounted)setState(()=>{tracking=false,status=message});}
  Future<void> ensureLocationPermissions()async{
@@ -1497,7 +1499,19 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  const SizedBox(height:12),
  const SizedBox(height:12),
 const SizedBox(height:12),Text('موقعك المباشر على الخريطة',textAlign:TextAlign.right,style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:primaryText)),const SizedBox(height:8),
- SizedBox(key:_driverMapKey,height:270,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:FlutterMap(key:ValueKey(current==null?'no-location':current!.latitude.toString()+','+current!.longitude.toString()),options:MapOptions(initialCenter:center,initialZoom:current==null?11:16),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),if(current!=null)MarkerLayer(markers:[Marker(point:center,width:70,height:70,child:const Column(children:[Icon(Icons.my_location,color:blue,size:38),Text('موقعي',style:TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:11))]))]),
+  SizedBox(key:_driverMapKey,height:320,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:Stack(children:[
+   FlutterMap(options:MapOptions(initialCenter:center,initialZoom:current==null?11:16),children:[
+    TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+    if(current!=null)MarkerLayer(markers:[Marker(point:center,width:70,height:70,child:const Column(children:[Icon(Icons.my_location,color:blue,size:38),Text('موقعي',style:TextStyle(color:navy,fontWeight:FontWeight.bold,fontSize:11))]))]),
+    MarkerLayer(markers:roadReports.where((r)=>r['details'] is Map && r['details']['latitude'] is num && r['details']['longitude'] is num).map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=_roadReportColor(category);return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>confirmRoadReport(r),child:Icon(_roadReportIcon(category),color:color,size:34)));}).toList())
+   ]),
+   Positioned(top:7,right:7,child:Material(color:Colors.white.withOpacity(.94),shape:const CircleBorder(),child:IconButton(tooltip:'تحديث بلاغات الطريق',onPressed:loadRoadReports,icon:const Icon(Icons.refresh,color:navy)))),
+   Positioned(left:7,right:7,bottom:7,child:Material(color:Colors.white.withOpacity(.96),borderRadius:BorderRadius.circular(14),child:Padding(padding:const EdgeInsets.symmetric(horizontal:7,vertical:5),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(mainAxisSize:MainAxisSize.min,children:[
+    for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
+     Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ActionChip(visualDensity:VisualDensity.compact,backgroundColor:_roadReportColor(item.value).withOpacity(.12),side:BorderSide(color:_roadReportColor(item.value).withOpacity(.45)),avatar:Icon(_roadReportIcon(item.value),size:16,color:_roadReportColor(item.value)),label:Text(item.key,style:TextStyle(fontSize:11,color:navy,fontWeight:FontWeight.bold)),onPressed:()=>sendRoadReport(item.value)))
+   ]))))),
+  ]))),
+  if(current!=null)Card(color:cardColor,elevation:0,child:ListTile(leading:const Icon(Icons.location_on,color:orange),title:Text('آخر إحداثيات',style:TextStyle(color:primaryText)),subtitle:Text(current!.latitude.toStringAsFixed(5)+', '+current!.longitude.toStringAsFixed(5),textAlign:TextAlign.right,style:TextStyle(color:secondaryText))))
  MarkerLayer(markers:roadReports.where((r)=>r['details'] is Map && r['details']['latitude'] is num && r['details']['longitude'] is num).map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=_roadReportColor(category);return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>confirmRoadReport(r),child:Icon(_roadReportIcon(category),color:color,size:34)));}).toList()),
  if(current!=null)Card(color:cardColor,elevation:0,child:ListTile(leading:const Icon(Icons.location_on,color:orange),title:Text('آخر إحداثيات',style:TextStyle(color:primaryText)),subtitle:Text(current!.latitude.toStringAsFixed(5)+', '+current!.longitude.toStringAsFixed(5),textAlign:TextAlign.right,style:TextStyle(color:secondaryText)))),
  Padding(padding:const EdgeInsets.only(top:12),child:Text(tracking?'التتبع يعمل في الخلفية طوال مدة الشفت، مع إشعار دائم يوضح حالة الخدمة. بعد إنهاء الشفت يتوقف التتبع تماماً ولا يستمر إرسال موقعك.':'سيبدأ التتبع في الخلفية تلقائياً عند تفعيل GPS خلال الشفت، ويتوقف تماماً بعد إنهاء الشفت.',textAlign:TextAlign.center,style:TextStyle(color:secondaryText,fontSize:12,fontWeight:FontWeight.w600)))]))),

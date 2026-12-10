@@ -1784,8 +1784,6 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
  Row(children:[
   Expanded(child:_driverActionCard(icon:Icons.map_outlined,title:'الخريطة',subtitle:'موقعي والبلاغات',color:blue,onTap:(){final target=_driverMapKey.currentContext;if(target!=null)Scrollable.ensureVisible(target,duration:const Duration(milliseconds:450),curve:Curves.easeInOut);})),
   const SizedBox(width:8),
-  Expanded(child:_driverActionCard(icon:Icons.add_location_alt_outlined,title:'بلاغ جديد',subtitle:'تنبيه للطريق',color:Colors.deepOrange,onTap:reportRoadHazard)),
-  const SizedBox(width:8),
   Expanded(child:_driverActionCard(icon:Icons.verified_outlined,title:'تأكيد بلاغ',subtitle:'تحديث حالة الطريق',color:Colors.green,onTap:(){if(roadReports.isNotEmpty)confirmRoadReport(roadReports.first);else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد بلاغات متاحة للتأكيد حالياً.')));})),
  ]),
  const SizedBox(height:10),

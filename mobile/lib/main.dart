@@ -856,13 +856,15 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
  final MapController controller=MapController();
  Position? position,previousPosition;
  final List<LatLng> routePoints=[];
- Timer? positionTimer;
+ Timer? positionTimer,reportTimer;
+ List<dynamic> reports=[];
  bool ready=false;
  double heading=0;
  @override void initState(){
   super.initState();
-  position=widget.current;heading=widget.heading;
+  position=widget.current;heading=widget.heading;reports=List<dynamic>.from(widget.reports);
   positionTimer=Timer.periodic(const Duration(seconds:4),(_)=>_refreshPosition());
+  reportTimer=Timer.periodic(const Duration(seconds:8),(_)=>_refreshReports());
  }
  Future<void> _refreshPosition()async{
   try{
@@ -887,12 +889,18 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
    try{final p=await Geolocator.getLastKnownPosition();if(p!=null&&mounted)setState(()=>position=p);}catch(__){}
   }
  }
- @override void dispose(){positionTimer?.cancel();super.dispose();}
+ Future<void> _refreshReports()async{
+  try{
+   final r=await Api.call('GET','/road-reports');
+   if(mounted)setState(()=>reports=List<dynamic>.from(r['reports']??[]));
+  }catch(_){}
+ }
+ @override void dispose(){positionTimer?.cancel();reportTimer?.cancel();super.dispose();}
  IconData _icon(String c)=>switch(c){'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,_=>Icons.report_problem};
  Color _color(String c)=>switch(c){'congestion'=>Colors.deepOrange,'accident'=>Colors.red,'closed_road'=>Colors.purple,'obstacle'=>Colors.brown,'damaged_road'=>Colors.deepOrangeAccent,_=>Colors.amber.shade800};
  @override Widget build(BuildContext context){
   final center=position==null?const LatLng(33.3152,44.3661):LatLng(position!.latitude,position!.longitude);
-  final valid=widget.reports.where((r)=>r['details'] is Map&&r['details']['latitude'] is num&&r['details']['longitude'] is num).toList();
+  final valid=reports.where((r)=>r['details'] is Map&&r['details']['latitude'] is num&&r['details']['longitude'] is num).toList();
   return Scaffold(
    appBar:AppBar(title:const Text('الملاحة والخريطة المباشرة'),actions:[IconButton(tooltip:'موقعي',onPressed:()=>_refreshPosition(),icon:const Icon(Icons.my_location))]),
    body:Stack(children:[
@@ -920,7 +928,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
     ])),
     Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:Padding(padding:const EdgeInsets.all(8),child:Wrap(alignment:WrapAlignment.center,spacing:5,runSpacing:5,children:[
      for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
-      ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()=>widget.onReport(item.value))
+      ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()async{await widget.onReport(item.value);await _refreshReports();})
     ]))))
    ])
   );

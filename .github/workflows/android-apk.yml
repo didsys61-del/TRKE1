@@ -54,8 +54,8 @@ jobs:
           if count != 1:
               raise SystemExit("Could not locate Gradle distributionUrl")
           checksum = "distributionSha256Sum=553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746"
-          source = re.sub(r"(?m)^distributionSha256Sum=.*\\n?", "", source)
-          wrapper.write_text(source.rstrip() + "\\n" + checksum + "\\n")
+          source = re.sub(r"(?m)^distributionSha256Sum=.*\n?", "", source)
+          wrapper.write_text(source.rstrip() + "\n" + checksum + "\n")
           print("Pinned Gradle 9.5.0 binary distribution to verified mirror with official SHA-256.")
           PY
           curl --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 3 --head "https://mirrors.aliyun.com/gradle/distributions/v9.5.0/gradle-9.5.0-bin.zip"

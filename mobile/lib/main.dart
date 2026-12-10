@@ -942,10 +942,15 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      const SizedBox(height:6),
      FloatingActionButton.small(heroTag:'driver-fullmap-locate',onPressed:()=>ready?controller.move(center,17):null,backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.my_location))
     ])),
-    Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:SizedBox(height:58,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:6),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
-     for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
-      Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()async{await widget.onReport(item.value);await _refreshReports();}))
-    ]))))))
+    Positioned(left:12,bottom:12,child:Material(color:Colors.white.withOpacity(.97),shape:const CircleBorder(),elevation:6,child:PopupMenuButton<String>(tooltip:'بلاغات وتحذيرات الطريق',icon:const Padding(padding:EdgeInsets.all(10),child:Icon(Icons.warning_amber_rounded,color:Colors.deepOrange,size:30)),onSelected:(kind)async{await widget.onReport(kind);await _refreshReports();},itemBuilder:(_)=>const <PopupMenuEntry<String>>[
+     PopupMenuItem(value:'congestion',child:ListTile(dense:true leading:Icon(Icons.traffic,color:Colors.deepOrange),title:Text('ازدحام مروري'))),
+     PopupMenuItem(value:'accident',child:ListTile(dense:true leading:Icon(Icons.car_crash,color:Colors.red),title:Text('حادث مروري'))),
+     PopupMenuItem(value:'pothole',child:ListTile(dense:true leading:Icon(Icons.warning_amber_rounded,color:Colors.orange),title:Text('حفرة في الطريق'))),
+     PopupMenuItem(value:'speed_bump',child:ListTile(dense:true leading:Icon(Icons.speed,color:Colors.orange),title:Text('مطب غير معلّم'))),
+     PopupMenuItem(value:'damaged_road',child:ListTile(dense:true leading:Icon(Icons.construction,color:Colors.brown),title:Text('طريق متضرر'))),
+     PopupMenuItem(value:'obstacle',child:ListTile(dense:true leading:Icon(Icons.block,color:Colors.deepOrange),title:Text('عائق على الطريق'))),
+     PopupMenuItem(value:'closed_road',child:ListTile(dense:true leading:Icon(Icons.do_not_disturb_on,color:Colors.red),title:Text('طريق مغلق'))),
+    ])))
    ])
   );
  }
@@ -1826,10 +1831,15 @@ const SizedBox(height:12),Text('موقعك المباشر على الخريطة'
    ]),
    Positioned(top:7,right:7,child:Material(color:Colors.white.withOpacity(.94),shape:const CircleBorder(),child:IconButton(tooltip:'تحديث بلاغات الطريق',onPressed:loadRoadReports,icon:const Icon(Icons.refresh,color:navy)))),
    Positioned(top:7,left:7,child:Material(color:Colors.white.withOpacity(.94),shape:const CircleBorder(),child:IconButton(tooltip:'تكبير الخريطة إلى ملء الشاشة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>_DriverFullMapPage(current:current,heading:driverHeading,reports:roadReports,onReport:sendRoadReport,onConfirm:confirmRoadReport))),icon:const Icon(Icons.fullscreen,color:navy)))),
-   Positioned(left:7,right:7,bottom:7,child:Material(color:Colors.white.withOpacity(.96),borderRadius:BorderRadius.circular(14),child:Padding(padding:const EdgeInsets.symmetric(horizontal:7,vertical:5),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(mainAxisSize:MainAxisSize.min,children:[
-    for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
-     Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ActionChip(visualDensity:VisualDensity.compact,backgroundColor:_roadReportColor(item.value).withOpacity(.12),side:BorderSide(color:_roadReportColor(item.value).withOpacity(.45)),avatar:Icon(_roadReportIcon(item.value),size:16,color:_roadReportColor(item.value)),label:Text(item.key,style:TextStyle(fontSize:11,color:navy,fontWeight:FontWeight.bold)),onPressed:()=>sendRoadReport(item.value)))
-   ]))))),
+   Positioned(left:12,bottom:12,child:Material(color:Colors.white.withOpacity(.97),shape:const CircleBorder(),elevation:6,child:PopupMenuButton<String>(tooltip:'بلاغات وتحذيرات الطريق',icon:const Padding(padding:EdgeInsets.all(10),child:Icon(Icons.warning_amber_rounded,color:Colors.deepOrange,size:30)),onSelected:sendRoadReport,itemBuilder:(_)=>const <PopupMenuEntry<String>>[
+    PopupMenuItem(value:'congestion',child:ListTile(dense:true leading:Icon(Icons.traffic,color:Colors.deepOrange),title:Text('ازدحام مروري'))),
+    PopupMenuItem(value:'accident',child:ListTile(dense:true leading:Icon(Icons.car_crash,color:Colors.red),title:Text('حادث مروري'))),
+    PopupMenuItem(value:'pothole',child:ListTile(dense:true leading:Icon(Icons.warning_amber_rounded,color:Colors.orange),title:Text('حفرة في الطريق'))),
+    PopupMenuItem(value:'speed_bump',child:ListTile(dense:true leading:Icon(Icons.speed,color:Colors.orange),title:Text('مطب غير معلّم'))),
+    PopupMenuItem(value:'damaged_road',child:ListTile(dense:true leading:Icon(Icons.construction,color:Colors.brown),title:Text('طريق متضرر'))),
+    PopupMenuItem(value:'obstacle',child:ListTile(dense:true leading:Icon(Icons.block,color:Colors.deepOrange),title:Text('عائق على الطريق'))),
+    PopupMenuItem(value:'closed_road',child:ListTile(dense:true leading:Icon(Icons.do_not_disturb_on,color:Colors.red),title:Text('طريق مغلق'))),
+   ]))),
   ]))),
   if(current!=null)Card(color:cardColor,elevation:0,child:ListTile(leading:const Icon(Icons.location_on,color:orange),title:Text('آخر إحداثيات',style:TextStyle(color:primaryText)),subtitle:Text(current!.latitude.toStringAsFixed(5)+', '+current!.longitude.toStringAsFixed(5),textAlign:TextAlign.right,style:TextStyle(color:secondaryText)))),
  Padding(padding:const EdgeInsets.only(top:12),child:Text(tracking?'التتبع يعمل في الخلفية طوال مدة الشفت، مع إشعار دائم يوضح حالة الخدمة. بعد إنهاء الشفت يتوقف التتبع تماماً ولا يستمر إرسال موقعك.':'سيبدأ التتبع في الخلفية تلقائياً عند تفعيل GPS خلال الشفت، ويتوقف تماماً بعد إنهاء الشفت.',textAlign:TextAlign.center,style:TextStyle(color:secondaryText,fontSize:12,fontWeight:FontWeight.w600))),

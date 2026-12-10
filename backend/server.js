@@ -130,11 +130,11 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: process.env.APP_LATEST_VERSION || "1.7.16",
-  buildNumber: Number(process.env.APP_LATEST_BUILD || 36),
-  downloadUrl: process.env.APP_DOWNLOAD_URL || "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
+  version: "1.7.16",
+  buildNumber: 36,
+  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/latest/download/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
-  releaseNotes: process.env.APP_RELEASE_NOTES || "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
+  releaseNotes: "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
 }));
 app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API"}));
 

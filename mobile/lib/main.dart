@@ -537,7 +537,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}
  }
 
-  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage(),const AdminBroadcastPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي'),NavigationDestination(icon:Icon(Icons.campaign_outlined),label:'التنبيهات') ]));}
+  @override Widget build(BuildContext c){final pages=[home(),mapView(),driverList(),reports(),const AIManagerPage(),const AdminBroadcastPage()];return Scaffold(appBar:AppBar(title:const Row(children:[Icon(Icons.local_shipping,color:orange),SizedBox(width:8),Text('TRKE1')]),actions:[IconButton(tooltip:'الإشعارات',onPressed:()=>setState(()=>tab=0),icon:Badge(isLabelVisible:shiftRequests.isNotEmpty,label:Text(shiftRequests.length.toString()),child:const Icon(Icons.notifications_none))),PopupMenuButton<String>(tooltip:'الإعدادات',onSelected:(v)async{if(v=='schedule')await driverWorkSettings();else if(v=='automation'){await Navigator.push(context,MaterialPageRoute(builder:(_)=>AutomationPage(drivers:drivers)));}else if(v=='language')await toggleAppLanguage();else if(v=='theme')await toggleAppTheme();else if(v=='bio')await manageBiometrics(context);else if(v=='out')logout(context);},itemBuilder:(_)=>[const PopupMenuItem(value:'schedule',child:Text('إعدادات دوام السائقين')),const PopupMenuItem(value:'automation',child:Text('الأتمتة — بطاقات الموظفين')),const PopupMenuItem(value:'language',child:Text('تغيير اللغة')),PopupMenuItem(value:'theme',child:Text(appThemeMode.value==ThemeMode.dark?'الوضع النهاري':'الوضع الليلي')),const PopupMenuItem(value:'bio',child:Text('إعدادات البصمة والوجه')),const PopupMenuItem(value:'out',child:Text('تسجيل الخروج'))])]),body:pages[tab],floatingActionButton:tab==2?FloatingActionButton.extended(backgroundColor:orange,foregroundColor:navy,onPressed:addDriver,icon:const Icon(Icons.person_add),label:const Text('إضافة سائق')):null,bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const[NavigationDestination(icon:Icon(Icons.dashboard_outlined),label:'الرئيسية'),NavigationDestination(icon:Icon(Icons.map_outlined),label:'الخريطة'),NavigationDestination(icon:Icon(Icons.groups_outlined),label:'السائقون'),NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'التقارير'),NavigationDestination(icon:Icon(Icons.auto_awesome),label:'المساعد الذكي'),NavigationDestination(icon:Icon(Icons.campaign_outlined),label:'التنبيهات') ]));}
  Future<void> showDriverDetails(dynamic d,{dynamic location})async{
   final matches=locations.where((l)=>l['driver_id'].toString()==d['id'].toString()).toList();
   final found=location??(matches.isEmpty?null:matches.first);
@@ -789,6 +789,127 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
    Card(color:dark?const Color(0xff1e293b):Colors.white,child:ListTile(leading:Icon(roadLabel=='طريق ترابي'?Icons.terrain:Icons.alt_route,color:roadLabel=='طريق ترابي'?Colors.deepOrange:blue),title:Text(roadLabel,textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:navy,fontWeight:FontWeight.bold)),subtitle:Text('OpenStreetMap / Overpass المجاني',textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white70:Colors.black54)),trailing:roadLoading?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):null)),
    if(lat!=null&&lng!=null)Text('الإحداثيات: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',textAlign:TextAlign.center,style:TextStyle(color:dark?Colors.white60:Colors.black54,fontSize:11))
   ]));
+ }
+}
+
+
+class AutomationPage extends StatelessWidget {
+ const AutomationPage({super.key,required this.drivers});
+ final List<dynamic> drivers;
+ @override Widget build(BuildContext context){
+  return Scaffold(
+   appBar:AppBar(title:const Text('الأتمتة — بطاقات الموظفين')),
+   body:drivers.isEmpty
+    ? const Center(child:Text('لا يوجد موظفون'))
+    : ListView.separated(
+      padding:const EdgeInsets.all(12),
+      itemCount:drivers.length,
+      separatorBuilder:(_,__)=>const SizedBox(height:6),
+      itemBuilder:(context,index){
+       final d=Map<String,dynamic>.from(drivers[index] as Map);
+       final name=(d['full_name']??d['fullName']??'موظف').toString();
+       return Card(child:ListTile(
+        leading:const CircleAvatar(backgroundColor:Color(0xfffff0df),child:Icon(Icons.badge_outlined,color:orange)),
+        title:Text(name,textAlign:TextAlign.right,style:const TextStyle(fontWeight:FontWeight.bold)),
+        subtitle:const Text('فتح البطاقة الوطنية وبطاقة السكن',textAlign:TextAlign.right),
+        trailing:const Icon(Icons.chevron_left),
+        onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>EmployeeDocumentsPage(driver:d))),
+       ));
+      },
+     ),
+  );
+ }
+}
+
+class EmployeeDocumentsPage extends StatefulWidget {
+ const EmployeeDocumentsPage({super.key,required this.driver});
+ final Map<String,dynamic> driver;
+ @override State<EmployeeDocumentsPage> createState()=>_EmployeeDocumentsPageState();
+}
+class _EmployeeDocumentsPageState extends State<EmployeeDocumentsPage>{
+ Map<String,dynamic> documents={};
+ bool loading=true;
+ final Map<String,Map<String,String>> slots={
+  'national_front':{'title':'البطاقة الوطنية — الوجه الأمامي','group':'البطاقة الوطنية'},
+  'national_back':{'title':'البطاقة الوطنية — الوجه الخلفي','group':'البطاقة الوطنية'},
+  'residence_front':{'title':'بطاقة السكن — الوجه الأمامي','group':'بطاقة السكن'},
+  'residence_back':{'title':'بطاقة السكن — الوجه الخلفي','group':'بطاقة السكن'},
+ };
+ String get driverId=>(widget.driver['id']??'').toString();
+ String get driverName=>(widget.driver['full_name']??widget.driver['fullName']??'موظف').toString();
+ @override void initState(){super.initState();refresh();}
+ Future<void> refresh()async{
+  if(mounted)setState(()=>loading=true);
+  try{
+   final r=await Api.call('GET','/manager/drivers/$driverId/documents');
+   if(mounted)setState(()=>documents=Map<String,dynamic>.from(r['documents']??{}));
+  }catch(e){
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));
+  }finally{if(mounted)setState(()=>loading=false);}
+ }
+ Future<void> upload(String slot)async{
+  try{
+   final picked=await ImagePicker().pickImage(source:ImageSource.gallery,imageQuality:90);
+   if(picked==null)return;
+   final bytes=await picked.readAsBytes();
+   if(bytes.length>10*1024*1024){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('حجم الصورة يتجاوز 10 ميغابايت')));return;}
+   final ext=picked.name.toLowerCase().split('.').last;
+   final contentType=ext=='png'?'image/png':(ext=='webp'?'image/webp':'image/jpeg');
+   final signed=await Api.call('POST','/manager/drivers/$driverId/documents/presign',{'slot':slot,'contentType':contentType,'size':bytes.length});
+   final response=await http.put(Uri.parse(signed['uploadUrl'].toString()),headers:{'Content-Type':contentType},body:bytes).timeout(const Duration(seconds:60));
+   if(response.statusCode<200||response.statusCode>=300)throw Exception('تعذر رفع الصورة إلى التخزين الخاص');
+   await refresh();
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حفظ صورة البطاقة بشكل خاص')));
+  }catch(e){
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));
+  }
+ }
+ void preview(String url){
+  showDialog(context:context,builder:(ctx)=>Dialog(
+   insetPadding:const EdgeInsets.all(12),
+   child:Stack(children:[
+    InteractiveViewer(minScale:0.7,maxScale:5,child:Image.network(url,fit:BoxFit.contain,width:double.infinity)),
+    Positioned(top:4,left:4,child:IconButton(onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close,color:Colors.white),style:IconButton.styleFrom(backgroundColor:Colors.black54))),
+   ]),
+  ));
+ }
+ @override Widget build(BuildContext context){
+  final dark=Theme.of(context).brightness==Brightness.dark;
+  return Scaffold(
+   appBar:AppBar(title:const Text('ملف الموظف')),
+   body:loading&&documents.isEmpty
+    ? const Center(child:CircularProgressIndicator())
+    : ListView(padding:const EdgeInsets.all(14),children:[
+      Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:dark?const Color(0xff1e293b):const Color(0xffedf3fc),borderRadius:BorderRadius.circular(18)),child:Row(children:[
+       const CircleAvatar(backgroundColor:Color(0xfffff0df),child:Icon(Icons.person,color:orange)),
+       const SizedBox(width:10),Expanded(child:Text(driverName,textAlign:TextAlign.right,style:TextStyle(fontSize:19,fontWeight:FontWeight.bold,color:Theme.of(context).colorScheme.onSurface))),
+      ])),
+      const SizedBox(height:16),
+      for(final group in ['البطاقة الوطنية','بطاقة السكن'])...[
+       Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(group,textAlign:TextAlign.right,style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:blue))),
+       for(final slot in slots.entries.where((e)=>e.value['group']==group))
+        Card(
+         clipBehavior:Clip.antiAlias,
+         child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text(slot.value['title']!,textAlign:TextAlign.right,style:const TextStyle(fontWeight:FontWeight.bold)),
+          const SizedBox(height:10),
+          GestureDetector(
+           onTap:documents[slot.key] is Map && (documents[slot.key]['url']??'').toString().isNotEmpty?()=>preview(documents[slot.key]['url'].toString()):null,
+           child:Container(height:170,decoration:BoxDecoration(color:dark?const Color(0xff111827):const Color(0xfff1f4f8),borderRadius:BorderRadius.circular(12)),clipBehavior:Clip.antiAlias,
+            child:documents[slot.key] is Map && (documents[slot.key]['url']??'').toString().isNotEmpty
+             ? Image.network(documents[slot.key]['url'].toString(),fit:BoxFit.contain,loadingBuilder:(c,w,p)=>p==null?w:const Center(child:CircularProgressIndicator()),errorBuilder:(_,__,___)=>const Center(child:Icon(Icons.broken_image_outlined,size:38,color:Colors.grey)))
+             : const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.add_photo_alternate_outlined,size:38,color:Colors.grey),SizedBox(height:6),Text('لم تتم إضافة الصورة بعد',style:TextStyle(color:Colors.grey))])),
+           ),
+          ),
+          const SizedBox(height:10),
+          OutlinedButton.icon(onPressed:()=>upload(slot.key),icon:const Icon(Icons.upload_file),label:Text(documents[slot.key] is Map?'استبدال الصورة':'إضافة الصورة')),
+         ])),
+        ),
+      ],
+      const SizedBox(height:8),
+      const Row(children:[Icon(Icons.lock_outline,color:Colors.green,size:18),SizedBox(width:6),Expanded(child:Text('هذه الصور خاصة بحساب المدير ولا تظهر للموظفين. روابط العرض مؤقتة.',style:TextStyle(fontSize:12,color:Colors.grey),textAlign:TextAlign.right))]),
+     ]),
+  );
  }
 }
 

@@ -30,8 +30,8 @@ import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
 // Release 1.7.14: synchronized community road reports on manager and driver maps.
-const String trke1Version = '1.7.17';
-const int trke1BuildNumber = 37;
+const String trke1Version = '1.7.18';
+const int trke1BuildNumber = 38;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -942,7 +942,7 @@ class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
   final current=widget.points[index];
   final start=widget.points.first,end=widget.points.last;
   return Scaffold(
-   appBar:AppBar(title:Text('سجل حركة ${widget.driverName}'),subtitle:Text(widget.date)),
+   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisSize:MainAxisSize.min,children:[Text('سجل حركة ${widget.driverName}'),Text(widget.date,style:const TextStyle(fontSize:12))])),
    body:Column(children:[
     Expanded(child:FlutterMap(mapController:controller,options:MapOptions(initialCenter:start,initialZoom:15,onMapReady:(){ready=true;controller.fitCamera(CameraFit.coordinates(coordinates:widget.points,minZoom:12,maxZoom:17,padding:const EdgeInsets.all(36)));}),children:[
      TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
@@ -956,8 +956,8 @@ class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
     ])),
     Container(padding:const EdgeInsets.fromLTRB(16,12,16,20),decoration:BoxDecoration(color:Theme.of(context).cardColor,borderRadius:const BorderRadius.vertical(top:Radius.circular(20)),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.08),blurRadius:12)]),child:Column(children:[
      Row(children:[Text('بداية المسار',style:TextStyle(color:Colors.green.shade700,fontWeight:FontWeight.bold)),const Spacer(),Text('${index+1} / ${widget.points.length}',style:const TextStyle(fontWeight:FontWeight.bold)),const Spacer(),const Text('نهاية المسار',style:TextStyle(color:Colors.red,fontWeight:FontWeight.bold))]),
-     Slider(value:index.toDouble(),min:0,max:(widget.points.length-1).clamp(1,widget.points.length-1).toDouble(),onChanged:(v){timer?.cancel();setState(()=>{index=v.round(),playing=false});if(ready)controller.move(widget.points[index],16);}),
-     Row(children:[IconButton.filled(onPressed:togglePlayback,icon:Icon(playing?Icons.pause:Icons.play_arrow)),const SizedBox(width:10),Expanded(child:Text(playing?'تتم إعادة تشغيل حركة السائق':'حرّك المؤشر لمراجعة المسار',textAlign:TextAlign.right)),Text('${(index/(widget.points.length-1).clamp(1,widget.points.length-1)*100).round()}%')])
+     Slider(value:index.toDouble(),min:0,max:math.max(1,widget.points.length-1).toDouble(),onChanged:(v){timer?.cancel();setState(()=>{index=v.round(),playing=false});if(ready)controller.move(widget.points[index],16);}),
+     Row(children:[IconButton.filled(onPressed:togglePlayback,icon:Icon(playing?Icons.pause:Icons.play_arrow)),const SizedBox(width:10),Expanded(child:Text(playing?'تتم إعادة تشغيل حركة السائق':'حرّك المؤشر لمراجعة المسار',textAlign:TextAlign.right)),Text('${(index/math.max(1,widget.points.length-1)*100).round()}%')])
     ]))
    ])
   );

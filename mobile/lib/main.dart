@@ -804,7 +804,7 @@ class _DriverFullMapPage extends StatefulWidget {
 }
 class _DriverFullMapPageState extends State<_DriverFullMapPage>{
  final MapController controller=MapController();
- Position? position;
+ Position? position,previousPosition;
  Timer? positionTimer;
  bool ready=false;
  double heading=0;
@@ -815,12 +815,21 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
  }
  Future<void> _refreshPosition()async{
   try{
-   final p=await Geolocator.getLastKnownPosition();
-   if(p!=null&&mounted){
-    setState(()=>position=p);
-    if(ready)controller.move(LatLng(p.latitude,p.longitude),17);
+   final p=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:3)));
+   if(!mounted)return;
+   if(previousPosition!=null&&Geolocator.distanceBetween(previousPosition!.latitude,previousPosition!.longitude,p.latitude,p.longitude)>2){
+    final lat1=previousPosition!.latitude*math.pi/180,lat2=p.latitude*math.pi/180;
+    final dLon=(p.longitude-previousPosition!.longitude)*math.pi/180;
+    final y=math.sin(dLon)*math.cos(lat2);
+    final x=math.cos(lat1)*math.sin(lat2)-math.sin(lat1)*math.cos(lat2)*math.cos(dLon);
+    heading=(math.atan2(y,x)*180/math.pi+360)%360;
    }
-  }catch(_){}
+   previousPosition=position;
+   setState(()=>position=p);
+   if(ready)controller.move(LatLng(p.latitude,p.longitude),17);
+  }catch(_){
+   try{final p=await Geolocator.getLastKnownPosition();if(p!=null&&mounted)setState(()=>position=p);}catch(__){}
+  }
  }
  @override void dispose(){positionTimer?.cancel();super.dispose();}
  IconData _icon(String c)=>switch(c){'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,_=>Icons.report_problem};

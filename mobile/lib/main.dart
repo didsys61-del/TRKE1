@@ -793,6 +793,67 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
 }
 
 
+class _DriverFullMapPage extends StatefulWidget {
+ const _DriverFullMapPage({required this.current,required this.heading,required this.reports,required this.onReport,required this.onConfirm});
+ final Position? current;
+ final double heading;
+ final List<dynamic> reports;
+ final Future<void> Function(String) onReport;
+ final Future<void> Function(dynamic) onConfirm;
+ @override State<_DriverFullMapPage> createState()=>_DriverFullMapPageState();
+}
+class _DriverFullMapPageState extends State<_DriverFullMapPage>{
+ final MapController controller=MapController();
+ Position? position;
+ Timer? positionTimer;
+ bool ready=false;
+ double heading=0;
+ @override void initState(){
+  super.initState();
+  position=widget.current;heading=widget.heading;
+  positionTimer=Timer.periodic(const Duration(seconds:4),(_)=>_refreshPosition());
+ }
+ Future<void> _refreshPosition()async{
+  try{
+   final p=await Geolocator.getLastKnownPosition();
+   if(p!=null&&mounted){
+    setState(()=>position=p);
+    if(ready)controller.move(LatLng(p.latitude,p.longitude),17);
+   }
+  }catch(_){}
+ }
+ @override void dispose(){positionTimer?.cancel();super.dispose();}
+ IconData _icon(String c)=>switch(c){'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,_=>Icons.report_problem};
+ Color _color(String c)=>switch(c){'congestion'=>Colors.deepOrange,'accident'=>Colors.red,'closed_road'=>Colors.purple,'obstacle'=>Colors.brown,'damaged_road'=>Colors.deepOrangeAccent,_=>Colors.amber.shade800};
+ @override Widget build(BuildContext context){
+  final center=position==null?const LatLng(33.3152,44.3661):LatLng(position!.latitude,position!.longitude);
+  final valid=widget.reports.where((r)=>r['details'] is Map&&r['details']['latitude'] is num&&r['details']['longitude'] is num).toList();
+  return Scaffold(
+   appBar:AppBar(title:const Text('الملاحة والخريطة المباشرة'),actions:[IconButton(tooltip:'موقعي',onPressed:()=>_refreshPosition(),icon:const Icon(Icons.my_location))]),
+   body:Stack(children:[
+    FlutterMap(mapController:controller,options:MapOptions(initialCenter:center,initialZoom:position==null?11:17,onMapReady:(){ready=true;if(position!=null)controller.move(center,17);}),children:[
+     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+     MarkerLayer(markers:[
+      if(position!=null)Marker(point:center,width:76,height:82,child:Column(mainAxisSize:MainAxisSize.min,children:[
+       Transform.rotate(angle:heading*math.pi/180,child:const Icon(Icons.motorcycle,color:Color(0xff1261c9),size:48)),
+       Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:const Text('موقعي الآن',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:11)))
+      ])),
+      ...valid.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:50,height:54,child:GestureDetector(onTap:()=>widget.onConfirm(r),child:Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(25),boxShadow:[const BoxShadow(color:Colors.black26,blurRadius:5)]),child:Icon(_icon(c),color:_color(c),size:32))));})
+     ])
+    ]),
+    Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(15)),child:Row(children:[
+     const Icon(Icons.navigation,color:Colors.white),const SizedBox(width:9),Expanded(child:Text(position==null?'بانتظار تحديد موقعك':'الموقع المباشر • \${valid.length} بلاغ على الطريق',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))),
+     Text(position==null?'--':position!.speed.isFinite?'\${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
+    ]))),
+    Positioned(left:10,right:10,bottom:10,child:Material(color:Colors.white.withOpacity(.97),borderRadius:BorderRadius.circular(16),elevation:5,child:Padding(padding:const EdgeInsets.all(8),child:Wrap(alignment:WrapAlignment.center,spacing:5,runSpacing:5,children:[
+     for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
+      ActionChip(visualDensity:VisualDensity.compact,avatar:Icon(_icon(item.value),size:16,color:_color(item.value)),label:Text(item.key,style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold)),backgroundColor:_color(item.value).withOpacity(.10),onPressed:()=>widget.onReport(item.value))
+    ]))))
+   ])
+  );
+ }
+}
+
 class AutomationPage extends StatelessWidget {
  const AutomationPage({super.key,required this.drivers});
  final List<dynamic> drivers;
@@ -1334,22 +1395,43 @@ class _ChatPageState extends State<ChatPage> {
   if(cfg['turnConfigured']!=true) debugPrint('TRKE1 calling: TURN relay is not configured; some mobile networks may block peer-to-peer audio.');
   final servers=List<Map<String,dynamic>>.from(cfg['iceServers']??[]);
   if(servers.isEmpty) throw Exception('خوادم الاتصال غير متاحة حالياً');
-  peer=await createPeerConnection({'iceServers':servers,'iceCandidatePoolSize':10});remoteDescriptionSet=false;
+  peer=await createPeerConnection({'iceServers':servers,'iceCandidatePoolSize':10,'sdpSemantics':'unified-plan'});
+  remoteDescriptionSet=false;
   localStream=await navigator.mediaDevices.getUserMedia({'audio':true,'video':false});
+  for(final track in localStream!.getAudioTracks()){track.enabled=true;await peer!.addTrack(track,localStream!);}
+  peer!.onTrack=(event){
+   if(event.track.kind=='audio')event.track.enabled=true;
+   if(event.streams.isNotEmpty){for(final track in event.streams.first.getAudioTracks()){track.enabled=true;}}
+   Helper.setSpeakerphoneOn(true);
+  };
+  peer!.onIceCandidate=(candidate){if(candidate.candidate!=null&&_peerId!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
+  peer!.onIceConnectionState=(state){
+   debugPrint('TRKE1 ICE state: $state');
+   if(mounted&&state==RTCIceConnectionState.RTCIceConnectionStateFailed)
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر الوصول للطرف الآخر. تحقق من اتصال الإنترنت وإعداد خادم TURN.')));
+  };
+  peer!.onConnectionState=(state){
+   debugPrint('TRKE1 peer state: $state');
+   if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateFailed)
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إنشاء الاتصال. تحقق من خدمة الاتصال والشبكة.')));
+  };
   await Helper.setSpeakerphoneOn(true);
-  for(final track in localStream!.getTracks()){await peer!.addTrack(track,localStream!);}
-  peer!.onIceCandidate=(candidate){if(candidate.candidate!=null)socket?.emit('call:ice',{'recipientId':_peerId,'candidate':candidate.toMap()});};
-  peer!.onConnectionState=(state){if(mounted&&state==RTCPeerConnectionState.RTCPeerConnectionStateFailed)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر إنشاء الاتصال. تحقق من خدمة الاتصال والشبكة.')));};
  }
  Future<void> _startCall() async {
-  if(_peerId==null||callBusy)return;
+  if(callBusy)return;
+  if(_peerId==null){
+   await _resolveCallRecipient();
+   if(_peerId==null){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لم يتم العثور على حساب الإدارة لإجراء المكالمة.')));return;}
+  }
   setState(()=>callBusy=true);
   try{
+   if(socket?.connected!=true){socket?.connect();await Future.delayed(const Duration(milliseconds:700));}
+   if(socket?.connected!=true)throw Exception('تعذر الاتصال بخدمة المكالمات. تحقق من الإنترنت ثم أعد المحاولة.');
    pendingRemoteCandidates.clear();
    await _createPeer();
-   final offer=await peer!.createOffer();
+   final offer=await peer!.createOffer({'offerToReceiveAudio':true,'offerToReceiveVideo':false});
    await peer!.setLocalDescription(offer);
-   socket?.emit('call:offer',{'recipientId':_peerId,'sdp':offer.toMap()});
+   socket!.emit('call:offer',{'recipientId':_peerId,'sdp':offer.toMap()});
    if(mounted){callDialogOpen=true;showDialog(context:context,barrierDismissible:false,builder:(_)=>AlertDialog(title:Text('اتصال بـ ${widget.otherName}'),content:const Text('جارٍ الاتصال...'),actions:[TextButton(onPressed:()=>_closeCall(),child:const Text('إنهاء'))]));}
   }catch(e){await _closeCall(notify:false);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر بدء المكالمة: $e')));}
  }
@@ -1643,6 +1725,7 @@ const SizedBox(height:12),Text('موقعك المباشر على الخريطة'
     MarkerLayer(markers:roadReports.where((r)=>r['details'] is Map && r['details']['latitude'] is num && r['details']['longitude'] is num).map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=_roadReportColor(category);return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>confirmRoadReport(r),child:Icon(_roadReportIcon(category),color:color,size:34)));}).toList())
    ]),
    Positioned(top:7,right:7,child:Material(color:Colors.white.withOpacity(.94),shape:const CircleBorder(),child:IconButton(tooltip:'تحديث بلاغات الطريق',onPressed:loadRoadReports,icon:const Icon(Icons.refresh,color:navy)))),
+   Positioned(top:7,left:7,child:Material(color:Colors.white.withOpacity(.94),shape:const CircleBorder(),child:IconButton(tooltip:'تكبير الخريطة إلى ملء الشاشة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>_DriverFullMapPage(current:current,heading:driverHeading,reports:roadReports,onReport:sendRoadReport,onConfirm:confirmRoadReport))),icon:const Icon(Icons.fullscreen,color:navy)))),
    Positioned(left:7,right:7,bottom:7,child:Material(color:Colors.white.withOpacity(.96),borderRadius:BorderRadius.circular(14),child:Padding(padding:const EdgeInsets.symmetric(horizontal:7,vertical:5),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(mainAxisSize:MainAxisSize.min,children:[
     for(final item in const <MapEntry<String,String>>[MapEntry('ازدحام','congestion'),MapEntry('حادث','accident'),MapEntry('حفرة','pothole'),MapEntry('مطب','speed_bump'),MapEntry('طريق متضرر','damaged_road'),MapEntry('عائق','obstacle'),MapEntry('مغلق','closed_road')])
      Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ActionChip(visualDensity:VisualDensity.compact,backgroundColor:_roadReportColor(item.value).withOpacity(.12),side:BorderSide(color:_roadReportColor(item.value).withOpacity(.45)),avatar:Icon(_roadReportIcon(item.value),size:16,color:_roadReportColor(item.value)),label:Text(item.key,style:TextStyle(fontSize:11,color:navy,fontWeight:FontWeight.bold)),onPressed:()=>sendRoadReport(item.value)))

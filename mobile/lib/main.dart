@@ -1057,8 +1057,8 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
 
 
 class DriverRouteReplayPage extends StatefulWidget{
- const DriverRouteReplayPage({super.key,required this.driverName,required this.date,required this.points});
- final String driverName,date;final List<LatLng> points;
+ const DriverRouteReplayPage({super.key,required this.driverName,required this.date,required this.points,this.isEmployee=false});
+ final String driverName,date;final List<LatLng> points;final bool isEmployee;
  @override State<DriverRouteReplayPage> createState()=>_DriverRouteReplayPageState();
 }
 class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{

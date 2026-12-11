@@ -348,6 +348,31 @@ jobs:
           PY
       - name: Install dependencies
         run: flutter pub get
+      - name: Set MapLibre Android minimum SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Generated Android app Gradle file was not found")
+          source = gradle.read_text()
+          patterns = [(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24"), (r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24")]
+          for pattern, replacement in patterns:
+              source, count = re.subn(pattern, replacement, source, count=1)
+              if count:
+                  gradle.write_text(source)
+                  print("Set MapLibre minimum Android API to 24.")
+                  break
+          else:
+              if re.search(r"minSdk(?:Version)?\s*(?:=\s*)?24", source):
+                  print("MapLibre minimum Android API is already 24 or higher.")
+              else:
+                  raise SystemExit("Could not safely set Android minSdk to API 24")
+          PY
+      - name: Run Flutter unit tests
+        run: flutter test --no-pub test/map_style_config_test.dart
       - name: Inspect resolved Flutter dependencies
         run: |
           mkdir -p build/diagnostics
@@ -385,10 +410,11 @@ jobs:
       - name: Build release APK
         env:
           API_URL: https://trke1-backend-production.up.railway.app
+          TAREKY_PUBLIC_KEY: ${{ secrets.TAREKY_PUBLIC_KEY }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-        run: flutter build apk --release --dart-define=API_URL=${API_URL}
+        run: flutter build apk --release --dart-define=API_URL=${API_URL} --dart-define=TAREKY_PUBLIC_KEY=${TAREKY_PUBLIC_KEY}
       - name: Verify APK package version and release signature
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -431,7 +457,7 @@ jobs:
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.7.18' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.7.19' }}
           target_commitish: ${{ github.sha }}
           name: TRKE1 1.7.18
           generate_release_notes: true

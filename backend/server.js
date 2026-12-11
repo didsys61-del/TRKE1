@@ -42,6 +42,7 @@ const auth = (req,res,next) => {
   } catch { res.status(401).json({ error: "غير مصرح، يرجى تسجيل الدخول" }); }
 };
 const managerOnly = (req,res,next) => req.user?.role === "manager" ? next() : res.status(403).json({error:"هذه العملية للمدير فقط"});
+const isFieldRole = role => role === "driver" || role === "employee";
 const asyncRoute = fn => (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next);
 
 async function initDb() {
@@ -49,14 +50,19 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS users (
       id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL, full_name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('manager','driver')),
+      role TEXT NOT NULL CHECK(role IN ('manager','driver','employee')),
       active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('manager','driver','employee'));
     CREATE TABLE IF NOT EXISTS locations (
       id BIGSERIAL PRIMARY KEY, driver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       latitude DOUBLE PRECISION NOT NULL, longitude DOUBLE PRECISION NOT NULL,
-      accuracy DOUBLE PRECISION, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      accuracy DOUBLE PRECISION, speed_kmh DOUBLE PRECISION, heading DOUBLE PRECISION,
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE locations ADD COLUMN IF NOT EXISTS speed_kmh DOUBLE PRECISION;
+    ALTER TABLE locations ADD COLUMN IF NOT EXISTS heading DOUBLE PRECISION;
     CREATE INDEX IF NOT EXISTS locations_driver_time_idx ON locations(driver_id, recorded_at DESC);
     CREATE TABLE IF NOT EXISTS driver_shifts (
       id BIGSERIAL PRIMARY KEY,
@@ -75,8 +81,9 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS messages (
       id BIGSERIAL PRIMARY KEY, sender_id BIGINT NOT NULL REFERENCES users(id),
       recipient_id BIGINT NOT NULL REFERENCES users(id), body TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), read_at TIMESTAMPTZ
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), delivered_at TIMESTAMPTZ, read_at TIMESTAMPTZ
     );
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS geo_zones (
       id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, latitude DOUBLE PRECISION NOT NULL,
       longitude DOUBLE PRECISION NOT NULL, radius_m INTEGER NOT NULL CHECK(radius_m BETWEEN 50 AND 50000),
@@ -130,13 +137,13 @@ const distanceKm = (a,b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
 };
 app.get("/app/version", (_req,res)=>res.json({
-  version: "1.7.17",
-  buildNumber: 37,
-  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/download/v1.7.17/app-release.apk",
+  version: "1.7.19",
+  buildNumber: 39,
+  downloadUrl: "https://github.com/didsys61-del/TRKE1/releases/download/v1.7.19/app-release.apk",
   forceUpdate: process.env.APP_FORCE_UPDATE === "true",
   releaseNotes: "خريطة كاملة الشاشة للمدير والموظف، تحسين بلاغات الطريق، إصلاحات المكالمات الصوتية، وحفظ خاص لمستندات الموظفين."
 }));
-app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API",version:"1.7.17",roadReportsEndpoint:true}));
+app.get("/health", (_req,res)=>res.json({ok:true,service:"TRKE1 API",version:"1.7.19",roadReportsEndpoint:true,trafficIncidentsEndpoint:true}));
 
 async function sendOneSignalPush(externalIds,title,body,data={}) {
   const restKey=process.env.ONESIGNAL_REST_API_KEY;
@@ -178,7 +185,7 @@ app.post("/admin/notifications", auth, managerOnly, adminBroadcastLimiter, async
   const appId=process.env.ONESIGNAL_APP_ID || "f1988546-3c4f-45b6-9b0f-a51e9366f713";
   const restKey=process.env.ONESIGNAL_REST_API_KEY;
   if(!restKey) return res.status(503).json({error:"إرسال الإشعارات غير مفعّل على الخادم بعد. أضف مفتاح OneSignal REST API إلى متغيرات Railway باسم ONESIGNAL_REST_API_KEY."});
-  const audience=await pool.query("SELECT id FROM users WHERE role='driver' AND active=TRUE ORDER BY id");
+  const audience=await pool.query("SELECT id FROM users WHERE role IN ('driver','employee') AND active=TRUE ORDER BY id");
   const externalIds=audience.rows.map(row=>String(row.id));
   if(!externalIds.length) return res.status(409).json({error:"لا يوجد سائقون نشطون لإرسال التنبيه إليهم."});
   if(externalIds.length>20000) return res.status(413).json({error:"عدد السائقين النشطين يتجاوز الحد الأقصى للإرسال دفعة واحدة."});
@@ -223,25 +230,26 @@ app.post("/auth/login", asyncRoute(async(req,res)=>{
 app.get("/me",auth,(req,res)=>res.json({user:req.user}));
 app.post("/drivers",auth,managerOnly,asyncRoute(async(req,res)=>{
   const {username,password,fullName}=req.body || {};
-  if(!username || !password || !fullName || String(password).length<8) return res.status(400).json({error:"أدخل الاسم واسم المستخدم وكلمة مرور من 8 أحرف على الأقل"});
+  const role=String(req.body?.role||"driver");
+  if(!username || !password || !fullName || String(password).length<8 || !["driver","employee"].includes(role)) return res.status(400).json({error:"أدخل الاسم واسم المستخدم وكلمة مرور صالحة وحدد نوع الحساب"});
   const hash=await bcrypt.hash(String(password),12);
   try {
-    const q=await pool.query("INSERT INTO users(username,password_hash,full_name,role) VALUES($1,$2,$3,'driver') RETURNING id,username,full_name,active,created_at",[String(username).trim(),hash,String(fullName).trim()]);
+    const q=await pool.query("INSERT INTO users(username,password_hash,full_name,role) VALUES($1,$2,$3,$4) RETURNING id,username,full_name,role,active,created_at",[String(username).trim(),hash,String(fullName).trim(),role]);
     res.status(201).json({driver:q.rows[0]});
   } catch(e) { if(e.code==="23505") return res.status(409).json({error:"اسم المستخدم مستخدم مسبقاً"}); throw e; }
 }));
 app.get("/drivers",auth,managerOnly,asyncRoute(async(_req,res)=>{
-  const q=await pool.query("SELECT id,username,full_name,active,created_at FROM users WHERE role='driver' ORDER BY id DESC");
+  const q=await pool.query("SELECT id,username,full_name,role,active,created_at FROM users WHERE role IN ('driver','employee') ORDER BY id DESC");
   res.json({drivers:q.rows});
 }));
 app.patch("/drivers/:id",auth,managerOnly,asyncRoute(async(req,res)=>{
   const active=Boolean(req.body?.active);
-  const q=await pool.query("UPDATE users SET active=$1 WHERE id=$2 AND role='driver' RETURNING id,username,full_name,active",[active,req.params.id]);
+  const q=await pool.query("UPDATE users SET active=$1 WHERE id=$2 AND role IN ('driver','employee') RETURNING id,username,full_name,role,active",[active,req.params.id]);
   if(!q.rowCount) return res.status(404).json({error:"السائق غير موجود"});
   res.json({driver:q.rows[0]});
 }));
 app.get("/drivers/:id/shifts/current",auth,managerOnly,asyncRoute(async(req,res)=>{
-  const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role IN ('driver','employee')",[req.params.id]);
   if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
   const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1",[req.params.id]);
   res.json({shift:q.rows[0]||null});
@@ -252,7 +260,7 @@ app.post("/drivers/:id/shifts",auth,managerOnly,asyncRoute(async(req,res)=>{
   const client=await pool.connect();
   try {
     await client.query("BEGIN");
-    const driver=await client.query("SELECT id FROM users WHERE id=$1 AND role='driver' FOR UPDATE",[req.params.id]);
+    const driver=await client.query("SELECT id FROM users WHERE id=$1 AND role IN ('driver','employee') FOR UPDATE",[req.params.id]);
     if(!driver.rowCount){await client.query("ROLLBACK");return res.status(404).json({error:"السائق غير موجود"});}
     const open=await client.query("SELECT id,started_at FROM driver_shifts WHERE driver_id=$1 AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1 FOR UPDATE",[req.params.id]);
     const now=new Date();
@@ -271,14 +279,14 @@ app.post("/drivers/:id/shifts",auth,managerOnly,asyncRoute(async(req,res)=>{
   } finally {client.release();}
 }));
 app.get("/shift/current",auth,asyncRoute(async(req,res)=>{
-  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  if(!isFieldRole(req.user.role)) return res.status(403).json({error:"حساب السائق فقط"});
   await pool.query("UPDATE driver_shifts SET status='completed',ended_at=COALESCE(ended_at,NOW()) WHERE driver_id=$1 AND status IN ('scheduled','active') AND end_at<=NOW()",[req.user.id]);
   await pool.query("UPDATE driver_shifts SET status='active',started_at=COALESCE(started_at,start_at) WHERE driver_id=$1 AND status='scheduled' AND start_at<=NOW() AND end_at>NOW()",[req.user.id]);
   const q=await pool.query("SELECT * FROM driver_shifts WHERE driver_id=$1 ORDER BY start_at DESC LIMIT 1",[req.user.id]);
   res.json({shift:q.rows[0]||null});
 }));
 app.post("/shift/request",auth,asyncRoute(async(req,res)=>{
-  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  if(!isFieldRole(req.user.role)) return res.status(403).json({error:"حساب السائق فقط"});
   const startAt=new Date(req.body?.startAt),endAt=new Date(req.body?.endAt);
   if(!Number.isFinite(startAt.getTime())||!Number.isFinite(endAt.getTime())||endAt<=startAt||endAt-startAt>18*60*60*1000)
     return res.status(400).json({error:"حدد بداية ونهاية صحيحتين لمدة لا تتجاوز 18 ساعة"});
@@ -335,13 +343,37 @@ app.get("/manager/overview",auth,managerOnly,asyncRoute(async(_req,res)=>{
     CASE WHEN l.id IS NULL THEN 'no_gps' WHEN l.recorded_at<NOW()-interval '90 seconds' THEN 'gps_stale' ELSE 'gps_recent' END AS gps_state
     FROM users u LEFT JOIN LATERAL(SELECT * FROM locations WHERE driver_id=u.id ORDER BY recorded_at DESC LIMIT 1) l ON TRUE
     LEFT JOIN LATERAL(SELECT status,start_at,end_at FROM driver_shifts WHERE driver_id=u.id AND status IN ('scheduled','active') ORDER BY start_at DESC LIMIT 1) sh ON TRUE
-    WHERE u.role='driver' AND u.active=TRUE ORDER BY u.id`);
+    WHERE u.role IN ('driver','employee') AND u.active=TRUE ORDER BY u.id`);
   res.json({drivers:q.rows});
 }));
 app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const q=await pool.query(`SELECT e.*,u.full_name AS driver_name FROM operational_events e LEFT JOIN users u ON u.id=e.driver_id ORDER BY e.created_at DESC LIMIT 200`);
   res.json({events:q.rows});
 }));
+
+ let trafficIncidentCache={expiresAt:0,payload:null};
+ app.get("/traffic/incidents",auth,asyncRoute(async(_req,res)=>{
+  const secret=process.env.TAREKY_SECRET_KEY;
+  if(!secret) return res.json({available:false,source:"community_reports",features:[],message:"الموجز الخارجي غير مفعّل؛ البلاغات المجتمعية ما زالت متاحة."});
+  if(trafficIncidentCache.payload&&Date.now()<trafficIncidentCache.expiresAt) return res.json(trafficIncidentCache.payload);
+  const response=await fetch("https://api.tareky.com/v1/feeds/incidents.geojson",{headers:{Authorization:"Bearer "+secret,Accept:"application/geo+json, application/json"},signal:AbortSignal.timeout(8000)});
+  if(!response.ok){
+   if(response.status===429){
+    const retryAfter=response.headers.get("retry-after");
+    const retrySeconds=Number(retryAfter);
+    const payload={available:false,source:"tareky",features:[],retryAfter:retryAfter||null};
+    trafficIncidentCache={expiresAt:Date.now()+(Number.isFinite(retrySeconds)?Math.max(300000,retrySeconds*1000):300000),payload};
+    return res.status(200).json(payload);
+   }
+   console.error("Tareky incident feed failed",response.status);
+   return res.status(502).json({error:"تعذر جلب موجز الحوادث الخارجي"});
+  }
+  const feed=await response.json();
+  const features=Array.isArray(feed?.features)?feed.features.slice(0,500):[];
+  const payload={available:true,source:"tareky",features,updatedAt:new Date().toISOString()};
+  trafficIncidentCache={expiresAt:Date.now()+300000,payload};
+  res.json(payload);
+ }));
 
  // Community road reports reuse operational_events.details (JSONB); no schema changes.
  const roadReportCategories = new Set(["pothole","speed_bump","damaged_road","obstacle","congestion","accident","closed_road"]);
@@ -363,7 +395,7 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
    res.json({reports:q.rows});
  }));
  app.post("/road-reports",auth,asyncRoute(async(req,res)=>{
-   if(req.user.role!=="driver") return res.status(403).json({error:"إرسال بلاغات الطريق متاح للموظفين فقط"});
+   if(!isFieldRole(req.user.role)) return res.status(403).json({error:"إرسال بلاغات الطريق متاح للموظفين فقط"});
    const category=String(req.body?.category||"");
    const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
    if(!roadReportCategories.has(category)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180)
@@ -378,7 +410,7 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
    res.status(201).json({report});
  }));
  app.post("/road-reports/:id/confirm",auth,asyncRoute(async(req,res)=>{
-   if(req.user.role!=="driver") return res.status(403).json({error:"تأكيد البلاغات متاح للموظفين فقط"});
+   if(!isFieldRole(req.user.role)) return res.status(403).json({error:"تأكيد البلاغات متاح للموظفين فقط"});
    const report=await pool.query("SELECT id,driver_id FROM operational_events e WHERE id=$1 AND event_type='road_report' AND created_at>NOW()-interval '12 hours' AND NOT EXISTS(SELECT 1 FROM operational_events x WHERE x.event_type='road_report_closed' AND x.details->>'reportId'=e.id::text)",[req.params.id]);
    if(!report.rowCount) return res.status(404).json({error:"البلاغ غير موجود أو انتهت صلاحيته"});
    if(String(report.rows[0].driver_id)===String(req.user.id)) return res.status(409).json({error:"لا يمكنك تأكيد بلاغك بنفسك"});
@@ -401,14 +433,14 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
  }));
 
 app.post("/shift/end",auth,asyncRoute(async(req,res)=>{
-  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  if(!isFieldRole(req.user.role)) return res.status(403).json({error:"حساب السائق فقط"});
   const q=await pool.query("UPDATE driver_shifts SET status='completed',ended_at=NOW() WHERE driver_id=$1 AND status='active' RETURNING *",[req.user.id]);
   if(!q.rowCount) return res.status(409).json({error:"لا يوجد شفت جارٍ لإنهائه"});
   io.to("managers").emit("driver:shift-ended",{driverId:req.user.id,endedAt:q.rows[0].ended_at});
   res.json({shift:q.rows[0]});
 }));
 app.post("/locations",auth,asyncRoute(async(req,res)=>{
-  if(req.user.role!=="driver") return res.status(403).json({error:"حساب السائق فقط"});
+  if(!isFieldRole(req.user.role)) return res.status(403).json({error:"حساب السائق فقط"});
   const {latitude,longitude,accuracy,speed,heading,recordedAt:clientRecordedAt,clientSequence}=req.body || {};
   if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude < -90||latitude > 90||longitude < -180||longitude > 180) return res.status(400).json({error:"إحداثيات غير صحيحة"});
   const parsedRecordedAt=clientRecordedAt?new Date(clientRecordedAt):new Date();
@@ -419,7 +451,7 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   if(!shift.rowCount) return res.status(403).json({error:"لا يمكنك إرسال موقعك خارج وقت الشفت المحدد من الإدارة"});
   if(parsedRecordedAt<new Date(shift.rows[0].start_at)||parsedRecordedAt>new Date(shift.rows[0].end_at)) return res.status(403).json({error:"نقطة الموقع لا تقع ضمن وقت الشفت الحالي"});
   const existing=await pool.query("SELECT id,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at=$2 AND latitude=$3 AND longitude=$4 LIMIT 1",[req.user.id,parsedRecordedAt.toISOString(),latitude,longitude]);
-  const q=existing.rowCount?existing:await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy,recorded_at) VALUES($1,$2,$3,$4,$5) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null,parsedRecordedAt.toISOString()]);
+  const q=existing.rowCount?existing:await pool.query("INSERT INTO locations(driver_id,latitude,longitude,accuracy,speed_kmh,heading,recorded_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,recorded_at",[req.user.id,latitude,longitude,Number.isFinite(accuracy)?accuracy:null,Number.isFinite(speed)?speed:null,Number.isFinite(heading)?heading:null,parsedRecordedAt.toISOString()]);
   const point={driverId:req.user.id,fullName:req.user.fullName,latitude,longitude,accuracy,speed:Number.isFinite(speed)?speed:null,heading:Number.isFinite(heading)?heading:null,clientSequence:Number.isSafeInteger(clientSequence)?clientSequence:null,recordedAt:q.rows[0].recorded_at,receivedAt:new Date().toISOString(),duplicate:Boolean(existing.rowCount)};
   const lateJobs=await pool.query(`SELECT id,title,due_at FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned' AND due_at IS NOT NULL AND due_at<NOW() AND NOT EXISTS(SELECT 1 FROM operational_events e WHERE e.event_type='delivery_late' AND e.details->>'jobId'=delivery_jobs.id::text)`,[req.user.id]);
   for(const job of lateJobs.rows){
@@ -440,9 +472,9 @@ app.post("/locations",auth,asyncRoute(async(req,res)=>{
   res.status(existing.rowCount?200:201).json({location:point,duplicate:Boolean(existing.rowCount)});
 }));
 app.get("/locations/latest",auth,managerOnly,asyncRoute(async(_req,res)=>{
-  const q=await pool.query(`SELECT DISTINCT ON (u.id) u.id AS driver_id,u.full_name,l.latitude,l.longitude,l.accuracy,l.recorded_at
+  const q=await pool.query(`SELECT DISTINCT ON (u.id) u.id AS driver_id,u.full_name,u.role,l.latitude,l.longitude,l.accuracy,l.speed_kmh,l.heading,l.recorded_at
     FROM users u LEFT JOIN locations l ON l.driver_id=u.id
-    WHERE u.role='driver' AND u.active=TRUE ORDER BY u.id,l.recorded_at DESC`);
+    WHERE u.role IN ('driver','employee') AND u.active=TRUE ORDER BY u.id,l.recorded_at DESC`);
   res.json({locations:q.rows});
 }));
 app.get("/drivers/:id/distance-today",auth,managerOnly,asyncRoute(async(req,res)=>{
@@ -457,9 +489,9 @@ app.get("/drivers/:id/route-history",auth,managerOnly,asyncRoute(async(req,res)=
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ المسار غير صحيح"});
   const start=new Date(date+"T00:00:00+03:00"),end=new Date(start.getTime()+86400000);
   if(!Number.isFinite(start.getTime())) return res.status(400).json({error:"تاريخ المسار غير صحيح"});
-  const driver=await pool.query("SELECT id,full_name,username FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  const driver=await pool.query("SELECT id,full_name,username FROM users WHERE id=$1 AND role IN ('driver','employee')",[req.params.id]);
   if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
-  const points=await pool.query("SELECT latitude,longitude,accuracy,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC LIMIT 20000",[req.params.id,start.toISOString(),end.toISOString()]);
+  const points=await pool.query("SELECT latitude,longitude,accuracy,speed_kmh,heading,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC LIMIT 20000",[req.params.id,start.toISOString(),end.toISOString()]);
   res.json({date,driver:driver.rows[0],points:points.rows,count:points.rowCount});
 }));
 
@@ -468,10 +500,10 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
   const start=new Date(date+"T00:00:00+03:00"), end=new Date(start.getTime()+86400000);
   if(!Number.isFinite(start.getTime())) return res.status(400).json({error:"تاريخ التقرير غير صحيح"});
-  const driver=await pool.query("SELECT id,full_name,username,active FROM users WHERE id=$1 AND role='driver'",[req.params.id]);
+  const driver=await pool.query("SELECT id,full_name,username,active FROM users WHERE id=$1 AND role IN ('driver','employee')",[req.params.id]);
   if(!driver.rowCount) return res.status(404).json({error:"السائق غير موجود"});
   const [points,shifts]=await Promise.all([
-    pool.query("SELECT latitude,longitude,accuracy,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC",[req.params.id,start.toISOString(),end.toISOString()]),
+    pool.query("SELECT latitude,longitude,accuracy,speed_kmh,heading,recorded_at FROM locations WHERE driver_id=$1 AND recorded_at >= $2 AND recorded_at < $3 ORDER BY recorded_at ASC",[req.params.id,start.toISOString(),end.toISOString()]),
     pool.query("SELECT start_at,end_at,started_at,ended_at,status FROM driver_shifts WHERE driver_id=$1 AND start_at < $3 AND end_at > $2 ORDER BY start_at ASC",[req.params.id,start.toISOString(),end.toISOString()])
   ]);
   const rows=points.rows; let km=0,stops=0,stopMs=0,clusterMs=0,clusterStart=null,prev=null;
@@ -524,7 +556,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
    const driverId=String(req.params.id||"");
    if(!/^\d+$/.test(driverId)) return res.status(400).json({error:"رقم الموظف غير صالح"});
-   const driver=await pool.query("SELECT id,full_name FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   const driver=await pool.query("SELECT id,full_name FROM users WHERE id=$1 AND role IN ('driver','employee')",[driverId]);
    if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
    const documents={};
    await Promise.all([...employeeDocumentSlots].map(async(slot)=>{
@@ -543,7 +575,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    if(!mediaStore) return res.status(503).json({error:"تخزين المستندات غير مهيأ على الخادم"});
    const driverId=String(req.params.id||""),slot=String(req.params.slot||"");
    if(!/^\d+$/.test(driverId)||!employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
-   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role IN ('driver','employee')",[driverId]);
    if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
    const object=await mediaStore.send(new GetObjectCommand({Bucket:mediaBucket,Key:employeeDocumentKey(driverId,slot)}));
    res.setHeader("Content-Type",object.ContentType||"application/octet-stream");
@@ -560,7 +592,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
    if(!/^\d+$/.test(driverId) || !employeeDocumentSlots.has(slot)) return res.status(400).json({error:"بيانات المستند غير صالحة"});
    if(!["image/jpeg","image/png","image/webp"].includes(contentType) || !Number.isFinite(size) || size<1 || size>10*1024*1024)
      return res.status(400).json({error:"يسمح بصور JPG أو PNG أو WEBP حتى 10 ميغابايت"});
-   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role='driver'",[driverId]);
+   const driver=await pool.query("SELECT id FROM users WHERE id=$1 AND role IN ('driver','employee')",[driverId]);
    if(!driver.rowCount) return res.status(404).json({error:"الموظف غير موجود"});
    const key=employeeDocumentKey(driverId,slot);
    const uploadUrl=await getSignedUrl(mediaStore,new PutObjectCommand({Bucket:mediaBucket,Key:key,ContentType:contentType}),{expiresIn:300});
@@ -596,7 +628,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
   if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
-  if(req.user.role==="driver" && !recipientId) {
+  if(isFieldRole(req.user.role) && !recipientId) {
     const manager=await pool.query("SELECT id FROM users WHERE role='manager' AND active=TRUE ORDER BY id LIMIT 1");
     recipientId=manager.rows[0]?.id;
   }
@@ -604,8 +636,8 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
   if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
   if(String(recipientId)===String(req.user.id)) return res.status(400).json({error:"لا يمكنك مراسلة حسابك"});
-  if(!["manager","driver"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
-  if(req.user.role==="manager" && recipient.rows[0].role!=="driver") return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
+  if(!["manager","driver","employee"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
+  if(req.user.role==="manager" && !isFieldRole(recipient.rows[0].role)) return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
   const pushBody=String(body).startsWith("media:")?"أرسل مرفقاً جديداً":String(body).trim().slice(0,160);
@@ -619,10 +651,10 @@ app.get("/messages",auth,asyncRoute(async(req,res)=>{
   if(otherId) {
     const other=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[otherId]);
     if(!other.rowCount || String(otherId)===String(req.user.id)) return res.status(404).json({error:"المحادثة غير موجودة"});
-    if(req.user.role==="manager" && other.rows[0].role!=="driver") return res.status(403).json({error:"لا يمكن فتح هذه المحادثة"});
+    if(req.user.role==="manager" && !isFieldRole(other.rows[0].role)) return res.status(403).json({error:"لا يمكن فتح هذه المحادثة"});
     params.push(otherId);
     sql+=" AND ((m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1))";
-  } else if(req.user.role==="driver") {
+  } else if(isFieldRole(req.user.role)) {
     sql+=" AND ((m.sender_id=$1 AND r.role='manager') OR (m.recipient_id=$1 AND s.role='manager'))";
   }
   sql+=" ORDER BY m.created_at ASC LIMIT 200";
@@ -635,15 +667,22 @@ app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
       ? `SELECT u.id,u.full_name,u.role,
           (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
           (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
-         FROM users u WHERE u.role='driver' AND u.active=TRUE ORDER BY u.full_name`
+         FROM users u WHERE u.role IN ('driver','employee') AND u.active=TRUE ORDER BY u.full_name`
       : `SELECT u.id,u.full_name,u.role,
           (SELECT COUNT(*)::int FROM messages m WHERE m.sender_id=u.id AND m.recipient_id=$1 AND m.read_at IS NULL) AS unread_count,
           (SELECT m.body FROM messages m WHERE (m.sender_id=u.id AND m.recipient_id=$1) OR (m.sender_id=$1 AND m.recipient_id=u.id) ORDER BY m.created_at DESC LIMIT 1) AS last_message
-         FROM users u WHERE u.active=TRUE AND u.id<>$1 AND u.role IN ('manager','driver')
+         FROM users u WHERE u.active=TRUE AND u.id<>$1 AND u.role IN ('manager','driver','employee')
          ORDER BY CASE WHEN u.role='manager' THEN 0 ELSE 1 END,u.full_name`,
     [req.user.id]
   );
   res.json({contacts:q.rows});
+}));
+app.patch("/messages/delivered",auth,asyncRoute(async(req,res)=>{
+  const ids=Array.isArray(req.body?.ids)?req.body.ids.map(v=>String(v)).filter(v=>/^\d+$/.test(v)).slice(0,200):[];
+  if(!ids.length) return res.json({ok:true,updated:0});
+  const q=await pool.query("UPDATE messages SET delivered_at=COALESCE(delivered_at,NOW()) WHERE recipient_id=$1 AND id=ANY($2::bigint[]) AND delivered_at IS NULL RETURNING id,sender_id,delivered_at",[req.user.id,ids]);
+  for(const row of q.rows) io.to(`user:${row.sender_id}`).emit("message:delivered",{messageId:row.id,deliveredAt:row.delivered_at});
+  res.json({ok:true,updated:q.rowCount});
 }));
 app.patch("/messages/read",auth,asyncRoute(async(req,res)=>{
   const senderId=req.body?.senderId;
@@ -657,7 +696,7 @@ io.use((socket,next)=>{
 });
 io.on("connection",socket=>{
   if(socket.user.role==="manager") socket.join("managers");
-  if(socket.user.role==="driver") socket.join("drivers");
+  if(isFieldRole(socket.user.role)) socket.join("drivers");
   socket.join(`user:${socket.user.id}`);
 });
 io.on("connection",socket=>{
@@ -666,8 +705,8 @@ io.on("connection",socket=>{
     if(!/^\d+$/.test(String(peerId||"")) || String(peerId)===String(socket.user.id)) return false;
     const peer=await pool.query("SELECT id,role,active FROM users WHERE id=$1",[peerId]);
     if(!peer.rowCount || !peer.rows[0].active) return false;
-    if(socket.user.role==="manager") return peer.rows[0].role==="driver";
-    return ["manager","driver"].includes(peer.rows[0].role);
+    if(socket.user.role==="manager") return isFieldRole(peer.rows[0].role);
+    return ["manager","driver","employee"].includes(peer.rows[0].role);
   };
   for(const eventName of ["call:offer","call:answer","call:ice","call:end"]){
     socket.on(eventName,async(payload={})=>{
@@ -686,7 +725,7 @@ io.on("connection",socket=>{
     const event={userId:socket.user.id,fullName:socket.user.fullName||(socket.user.role==="manager"?"الإدارة":"الموظف"),typing};
     if(/^\d+$/.test(recipient) && recipient!==String(socket.user.id)){
       io.to("user:"+recipient).emit("chat:typing",event);
-    }else if(socket.user.role==="driver"){
+    }else if(isFieldRole(socket.user.role)){
       io.to("managers").emit("chat:typing",event);
     }
   });
@@ -694,7 +733,7 @@ io.on("connection",socket=>{
 
 // Smart driver performance: transparent operational indicators derived from existing GPS and shift records.
 app.get("/analytics/performance",auth,managerOnly,asyncRoute(async(_req,res)=>{
- const users=await pool.query("SELECT id,full_name,active FROM users WHERE role='driver' ORDER BY id");
+ const users=await pool.query("SELECT id,full_name,active FROM users WHERE role IN ('driver','employee') ORDER BY id");
  const drivers=await Promise.all(users.rows.map(async u=>{
   const [points,shifts,locations]=await Promise.all([
    pool.query("SELECT COUNT(*)::int AS count FROM locations WHERE driver_id=$1 AND recorded_at>=date_trunc('day',NOW())",[u.id]),
@@ -740,7 +779,7 @@ app.get("/dispatch/recommend",auth,managerOnly,asyncRoute(async(req,res)=>{
  const q=await pool.query(`SELECT u.id,u.full_name,l.latitude,l.longitude,l.recorded_at,
   (SELECT COUNT(*)::int FROM delivery_jobs j WHERE j.assigned_driver_id=u.id AND j.status='assigned') AS open_jobs
   FROM users u JOIN LATERAL (SELECT latitude,longitude,recorded_at FROM locations WHERE driver_id=u.id ORDER BY recorded_at DESC LIMIT 1) l ON TRUE
-  WHERE u.role='driver' AND u.active=TRUE AND l.recorded_at>NOW()-interval '3 minutes'
+  WHERE u.role IN ('driver','employee') AND u.active=TRUE AND l.recorded_at>NOW()-interval '3 minutes'
   AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())`);
  const rows=q.rows.map(d=>({...d,distance_km:Number(distanceKm({latitude:lat,longitude:lng},{latitude:Number(d.latitude),longitude:Number(d.longitude)}).toFixed(2))}));
  rows.sort((a,b)=>(a.distance_km+a.open_jobs*2)-(b.distance_km+b.open_jobs*2));
@@ -763,7 +802,7 @@ app.patch("/dispatch/jobs/:id/deadline",auth,managerOnly,asyncRoute(async(req,re
   res.json({job:q.rows[0]});
 }));
 app.get("/dispatch/jobs/driver",auth,asyncRoute(async(req,res)=>{
-  if(req.user.role!=="driver")return res.status(403).json({error:"حساب السائق فقط"});
+  if(!isFieldRole(req.user.role))return res.status(403).json({error:"حساب السائق فقط"});
   const q=await pool.query("SELECT * FROM delivery_jobs WHERE assigned_driver_id=$1 AND status='assigned' ORDER BY due_at NULLS LAST,created_at",[req.user.id]);
   res.json({jobs:q.rows});
 }));
@@ -771,7 +810,7 @@ app.post("/dispatch/jobs",auth,managerOnly,asyncRoute(async(req,res)=>{
  const {title,latitude,longitude,driverId,dueAt}=req.body||{};
  if(!String(title||"").trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)||!driverId)
   return res.status(400).json({error:"بيانات الطلب أو السائق غير مكتملة"});
- const driver=await pool.query(`SELECT u.id FROM users u WHERE u.id=$1 AND u.role='driver' AND u.active=TRUE
+ const driver=await pool.query(`SELECT u.id FROM users u WHERE u.id=$1 AND u.role IN ('driver','employee') AND u.active=TRUE
   AND EXISTS(SELECT 1 FROM driver_shifts sh WHERE sh.driver_id=u.id AND sh.status='active' AND sh.start_at<=NOW() AND sh.end_at>NOW())
   AND EXISTS(SELECT 1 FROM locations l WHERE l.driver_id=u.id AND l.recorded_at>NOW()-interval '3 minutes')`,[driverId]);
  if(!driver.rowCount)return res.status(409).json({error:"السائق لم يعد مؤهلاً: تحقق من نشاطه ودوامه وآخر موقع"});

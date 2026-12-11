@@ -30,8 +30,8 @@ import 'onesignal_service.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
 // Release 1.7.14: synchronized community road reports on manager and driver maps.
-const String trke1Version = '1.7.17';
-const int trke1BuildNumber = 37;
+const String trke1Version = '1.7.18';
+const int trke1BuildNumber = 38;
 const navy=Color(0xff071b3b),blue=Color(0xff1267e8),orange=Color(0xffff9200),pale=Color(0xfff3f6fb);
 // ضع رقم المدير بصيغة دولية، مثال: +9647XXXXXXXXX
 const String MANAGER_PHONE = '';
@@ -73,6 +73,39 @@ int? _notificationUserIdFromToken(String token){
   return int.tryParse((payload['id']??'').toString());
  }catch(_){return null;}
 }
+Future<bool> _queueAndFlushLocation(String token, Map<String,dynamic> point) async {
+  final prefs=await SharedPreferences.getInstance();
+  final sequence=(prefs.getInt('trke1_location_sequence')??0)+1;
+  await prefs.setInt('trke1_location_sequence',sequence);
+  point['clientSequence']=sequence;
+  point['recordedAt'] ??= DateTime.now().toUtc().toIso8601String();
+  const queueKey='trke1_location_outbox_v1';
+  List<Map<String,dynamic>> pending=[];
+  try {
+    final raw=prefs.getString(queueKey);
+    if(raw!=null&&raw.isNotEmpty) pending=List<Map<String,dynamic>>.from((jsonDecode(raw) as List).whereType<Map>().map((v)=>Map<String,dynamic>.from(v)));
+  } catch (_) { pending=[]; }
+  final stamp=point['recordedAt'].toString();
+  if(!pending.any((item)=>item['recordedAt']==stamp)) pending.add({'recordedAt':stamp,'payload':point});
+  if(pending.length>10000) pending=pending.sublist(pending.length-10000);
+  await prefs.setString(queueKey,jsonEncode(pending));
+  final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
+  var sent=0;
+  while(pending.isNotEmpty&&sent<100){
+    try {
+      final response=await http.post(Uri.parse(apiBase+'/locations'),headers:headers,body:jsonEncode(pending.first['payload'])).timeout(const Duration(seconds:8));
+      if(response.statusCode==200||response.statusCode==201||response.statusCode==400||response.statusCode==403){
+        pending.removeAt(0);
+        await prefs.setString(queueKey,jsonEncode(pending));
+        sent++;
+        continue;
+      }
+      break;
+    } catch (_) { break; }
+  }
+  return pending.isEmpty;
+}
+
 void backgroundTrackingEntry(ServiceInstance service) async {
  WidgetsFlutterBinding.ensureInitialized();
  ui.DartPluginRegistrant.ensureInitialized();
@@ -82,50 +115,60 @@ void backgroundTrackingEntry(ServiceInstance service) async {
  await notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(alertChannel);
  Timer? timer;
  bool sending=false;
+ int maintenanceTick=0;
+ bool shiftActive=false;
  service.on('stopTracking').listen((_) {timer?.cancel();service.invoke('trackingStopped');service.stopSelf();});
  final storage=const FlutterSecureStorage();
- timer=Timer.periodic(const Duration(seconds:15),(t) async {
+ timer=Timer.periodic(const Duration(seconds:5),(t) async {
   if(sending)return;
   sending=true;
+  maintenanceTick++;
   try {
    final prefs=await SharedPreferences.getInstance();
    if(!(prefs.getBool('trke1_bg_tracking_active')??false)){t.cancel();service.stopSelf();return;}
    final token=await storage.read(key:'trke1_session_token');
    if(token==null||token.isEmpty){t.cancel();service.stopSelf();return;}
    final headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
-   final messagesResponse=await http.get(Uri.parse(apiBase+'/messages'),headers:headers).timeout(const Duration(seconds:15));
-   if(messagesResponse.statusCode==200){
-    final userId=_notificationUserIdFromToken(token);
-    final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
-    final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
-    if(userId!=null){
-     final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
-     final last=prefs.getInt('trke1_last_notified_message_id');
-     if(last==null){
-      await prefs.setInt('trke1_last_notified_message_id',newest);
-     }else{
-      for(final message in messages){
-       final id=int.tryParse((message['id']??'').toString())??0;
-       final recipient=int.tryParse((message['recipient_id']??'').toString());
-       if(id>last&&recipient==userId&&message['read_at']==null){
-        final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
-        if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
+   if(maintenanceTick%6==1){
+    final messagesResponse=await http.get(Uri.parse(apiBase+'/messages'),headers:headers).timeout(const Duration(seconds:15));
+    if(messagesResponse.statusCode==200){
+     final userId=_notificationUserIdFromToken(token);
+     final payload=jsonDecode(messagesResponse.body) as Map<String,dynamic>;
+     final messages=List<Map<String,dynamic>>.from((payload['messages'] as List? ?? const []).whereType<Map>().map((m)=>Map<String,dynamic>.from(m)));
+     if(userId!=null){
+      final newest=messages.map((m)=>int.tryParse((m['id']??'').toString())??0).fold<int>(0,(a,b)=>a>b?a:b);
+      final last=prefs.getInt('trke1_last_notified_message_id');
+      if(last==null){
+       await prefs.setInt('trke1_last_notified_message_id',newest);
+      }else{
+       for(final message in messages){
+        final id=int.tryParse((message['id']??'').toString())??0;
+        final recipient=int.tryParse((message['recipient_id']??'').toString());
+        if(id>last&&recipient==userId&&message['read_at']==null){
+         final body=(message['body']??'لديك رسالة جديدة من الإدارة').toString();
+         if(prefs.getBool('driver_notifications_enabled')??true){await notifications.show(id%2147483647,'تنبيه جديد من الإدارة',body, NotificationDetails(android:AndroidNotificationDetails('trke1_alerts_v2','تنبيهات TRKE1',channelDescription:'تنبيهات الإدارة والرسائل المهمة للسائق',importance:Importance.max,priority:Priority.high,playSound:prefs.getBool('driver_alert_sound')??true)));}
+        }
        }
+       if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
       }
-      if(newest>last)await prefs.setInt('trke1_last_notified_message_id',newest);
      }
     }
+ 
    }
-   final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
-   if(shiftResponse.statusCode>=400)return;
-   final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
-   final shiftRow=shiftData['shift'];
-   final endAt=shiftRow is Map?DateTime.tryParse((shiftRow['end_at']??'').toString()):null;
-   final active=shiftRow is Map && shiftRow['status']=='active' && endAt!=null && endAt.isAfter(DateTime.now().toUtc());
-   if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
+   if(maintenanceTick%3==1){
+    final shiftResponse=await http.get(Uri.parse(apiBase+'/shift/current'),headers:headers).timeout(const Duration(seconds:15));
+    if(shiftResponse.statusCode>=400)return;
+    final shiftData=jsonDecode(shiftResponse.body) as Map<String,dynamic>;
+    final shiftRow=shiftData['shift'];
+    final endAt=shiftRow is Map?DateTime.tryParse((shiftRow['end_at']??'').toString()):null;
+    final active=shiftRow is Map && shiftRow['status']=='active' && endAt!=null && endAt.isAfter(DateTime.now().toUtc());
+    shiftActive=active;
+    if(!active){await prefs.setBool('trke1_bg_tracking_active',false);t.cancel();service.stopSelf();return;}
+ 
+   }else if(!shiftActive){return;}
    if(!await Geolocator.isLocationServiceEnabled())return;
    final position=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high)).timeout(const Duration(seconds:20));
-   await http.post(Uri.parse(apiBase+'/locations'),headers:headers,body:jsonEncode({'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy})).timeout(const Duration(seconds:20));
+   await _queueAndFlushLocation(token,{'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'speed':position.speed*3.6,'heading':position.heading,'recordedAt':position.timestamp.toUtc().toIso8601String()});
   } catch (_) {
   } finally {sending=false;}
  });
@@ -799,7 +842,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   final lat=n(location?['latitude']),lng=n(location?['longitude']),center=lat!=null&&lng!=null?LatLng(lat,lng):const LatLng(33.3152,44.3661);
   final dark=Theme.of(context).brightness==Brightness.dark,trafficColor=_trafficColor(),name=(widget.driver['full_name']??widget.driver['fullName']??'سائق').toString();
   return Scaffold(appBar:AppBar(title:Text('تفاصيل $name'),actions:[IconButton(onPressed:_refreshLocation,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(14),children:[
-   SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(18),child:FlutterMap(mapController:mapController,options:MapOptions(initialCenter:center,initialZoom:lat==null?11:16),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),if(lat!=null&&lng!=null)MarkerLayer(markers:[Marker(point:center,width:55,height:55,child:const Icon(Icons.motorcycle,color:orange,size:42))]),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])]))),
+   SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(18),child:FlutterMap(mapController:mapController,options:MapOptions(initialCenter:center,initialZoom:lat==null?11:16),children:[TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),if(lat!=null&&lng!=null)MarkerLayer(markers:[Marker(point:center,width:62,height:68,child:const TrkeBike3D())]),const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])]))),
    const SizedBox(height:12),
    GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:8,crossAxisSpacing:8,childAspectRatio:1.8,children:[metric('السرعة الحالية',hasSpeedSample?speedKmh.toStringAsFixed(1)+' كم/س':'--',Icons.speed),metric('المسافة اليوم',distanceKm.toStringAsFixed(2)+' كم',Icons.route),metric('الوقت المنقضي من الدوام',_elapsed(),Icons.work_history),metric('آخر تحديث',stamp(location)?.toString().substring(11,16)??'--',Icons.update)]),
    const SizedBox(height:12),
@@ -815,12 +858,81 @@ class _ManagerFullMapPage extends StatefulWidget {
  const _ManagerFullMapPage({super.key});
  @override State<_ManagerFullMapPage> createState()=>_ManagerFullMapPageState();
 }
+
+class TrkeBike3D extends StatelessWidget{
+ const TrkeBike3D({super.key});
+ @override Widget build(BuildContext context)=>const SizedBox(width:54,height:62,child:CustomPaint(painter:_TrkeBike3DPainter()));
+}
+class _TrkeBike3DPainter extends CustomPainter{
+ const _TrkeBike3DPainter();
+ @override void paint(Canvas canvas,Size size){
+  canvas.save();
+  canvas.scale(size.width/100,size.height/120);
+  final shadow=Paint()..color=Colors.black.withOpacity(.22)..maskFilter=const MaskFilter.blur(BlurStyle.normal,5);
+  final tire=Paint()..color=const Color(0xff17212d);
+  final rubber=Paint()..color=const Color(0xff354252);
+  final metal=Paint()..color=const Color(0xffb9c6d5);
+  final dark=Paint()..color=const Color(0xff10243d);
+  final body=Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff7dd3fc),Color(0xff1764b7),Color(0xff082b59)]).createShader(const Rect.fromLTWH(18,35,64,55));
+  final box=Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xffffc56a),Color(0xffe66b13),Color(0xff963a0a)]).createShader(const Rect.fromLTWH(28,23,44,28));
+  final light=Paint()..color=const Color(0xfffff4c2);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(34,13,32,94),const Radius.circular(15)),shadow);
+  for(final y in [5.0,91.0]){
+   canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(38,y,24,27),const Radius.circular(11)),tire);
+   canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(43,y+4,14,19),const Radius.circular(7)),rubber);
+   canvas.drawCircle(Offset(50,y+13.5),5,metal);
+   canvas.drawCircle(Offset(50,y+13.5),2,dark);
+  }
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(27,25,46,27),const Radius.circular(7)),box);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(32,29,36,17),const Radius.circular(4)),dark);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(36,31,28,3),const Radius.circular(2)),Paint()..color=const Color(0xffffdf9b));
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(33,49,34,40),const Radius.circular(15)),body);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(39,55,22,29),const Radius.circular(10)),dark);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(43,57,14,24),const Radius.circular(7)),Paint()..color=const Color(0xff263b55));
+  canvas.drawPath(ui.Path()..moveTo(34,57)..quadraticBezierTo(17,68,34,83)..lineTo(39,77)..lineTo(39,62)..close(),body);
+  canvas.drawPath(ui.Path()..moveTo(66,57)..quadraticBezierTo(83,68,66,83)..lineTo(61,77)..lineTo(61,62)..close(),body);
+  final handle=Paint()..color=const Color(0xffcbd5e1)..strokeWidth=5..strokeCap=StrokeCap.round;
+  canvas.drawLine(const Offset(37,52),const Offset(20,43),handle);
+  canvas.drawLine(const Offset(63,52),const Offset(80,43),handle);
+  canvas.drawCircle(const Offset(20,43),4,tire);canvas.drawCircle(const Offset(80,43),4,tire);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(43,5,14,8),const Radius.circular(5)),light);
+  canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(45,4,10,4),const Radius.circular(2)),Paint()..color=Colors.white);
+  canvas.drawCircle(const Offset(50,89),4,Paint()..color=const Color(0xffef4444));
+  canvas.restore();
+ }
+ @override bool shouldRepaint(covariant _TrkeBike3DPainter oldDelegate)=>false;
+}
+
 class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
  final MapController controller=MapController();
  List<dynamic> drivers=[],locations=[],zones=[],reports=[];
- Timer? timer;bool loading=false,ready=false;
- @override void initState(){super.initState();refresh();timer=Timer.periodic(const Duration(seconds:5),(_)=>refresh());}
- @override void dispose(){timer?.cancel();super.dispose();}
+ Timer? timer;io.Socket? socket;bool loading=false,ready=false;
+ @override void initState(){
+  super.initState();
+  refresh();
+  timer=Timer.periodic(const Duration(seconds:30),(_)=>refresh());
+  socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
+  socket!.on('driver:location',(v){
+   if(!mounted||v is! Map)return;
+   final row={'driver_id':v['driverId'],'full_name':v['fullName'],'latitude':v['latitude'],'longitude':v['longitude'],'accuracy':v['accuracy'],'heading':v['heading'],'speed':v['speed'],'recorded_at':v['recordedAt']};
+   final index=locations.indexWhere((x)=>x['driver_id'].toString()==v['driverId'].toString());
+   setState(()=>index<0?locations=[...locations,row]:locations[index]=row);
+  });
+  socket!.connect();
+ }
+ @override void dispose(){timer?.cancel();socket?.dispose();super.dispose();}
+ Future<void> _openDriverHistory(dynamic driver)async{
+  try{
+   final now=baghdadNow();
+   final date='${now.year.toString().padLeft(4,'0')}-${now.month.toString().padLeft(2,'0')}-${now.day.toString().padLeft(2,'0')}';
+   final result=await Api.call('GET','/drivers/${driver['id']}/route-history?date=$date');
+   final rows=List<dynamic>.from(result['points']??[]);
+   final points=rows.where((p)=>p['latitude'] is num&&p['longitude'] is num).map((p)=>LatLng((p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())).toList();
+   if(!mounted)return;
+   if(points.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد نقاط مسجلة لهذا السائق اليوم.')));return;}
+   await Navigator.push(context,MaterialPageRoute(builder:(_)=>DriverRouteReplayPage(driverName:(driver['full_name']??driver['fullName']??'السائق').toString(),date:date,points:points)));
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحميل سجل الحركة: ${e.toString().replaceFirst('Exception: ','')}')));}
+ }
  Future<void> refresh()async{
   if(loading)return;loading=true;
   try{
@@ -842,7 +954,7 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
     CircleLayer(circles:zones.where((z)=>z['active']==true&&z['latitude'] is num&&z['longitude'] is num).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
     MarkerLayer(markers:[
      ...hazards.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();final ic=switch(c){'congestion'=>Icons.traffic,'accident'=>Icons.car_crash,'closed_road'=>Icons.do_not_disturb_on,'pothole'=>Icons.warning_amber_rounded,'speed_bump'=>Icons.speed,'damaged_road'=>Icons.construction,'obstacle'=>Icons.block,_=>Icons.report_problem};return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:48,height:48,child:GestureDetector(onTap:()=>closeReport(r),child:Icon(ic,color:c=='accident'?Colors.red:c=='congestion'?Colors.deepOrange:Colors.amber.shade800,size:34)));}),
-     ...valid.map((l){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();final name=(l['full_name']??l['fullName']??(ds.isEmpty?'سائق':ds.first['full_name']??ds.first['fullName'])??'سائق').toString();final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:116,height:72,child:Column(mainAxisSize:MainAxisSize.min,children:[Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3)),child:const Icon(Icons.motorcycle,color:navy,size:30))]));})
+     ...valid.map((l){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();final name=(l['full_name']??l['fullName']??(ds.isEmpty?'سائق':ds.first['full_name']??ds.first['fullName'])??'سائق').toString();final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:116,height:72,child:GestureDetector(onTap:()=>_openDriverHistory(ds.isEmpty?{'id':l['driver_id'],'full_name':name}:ds.first),child:Column(mainAxisSize:MainAxisSize.min,children:[Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),Container(width:50,height:50,decoration:BoxDecoration(gradient:LinearGradient(colors:old?[Colors.deepOrange.shade300,Colors.deepOrange.shade900]:[const Color(0xffffd166),orange]),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.28),blurRadius:8,offset:const Offset(0,3))]),child:Transform.rotate(angle:((l['heading'] is num?(l['heading'] as num).toDouble():0)*math.pi/180),child:const TrkeBike3D()))])));})
     ]),
     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
    ]),
@@ -856,6 +968,54 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
    ])),
    Positioned(bottom:12,right:12,child:FloatingActionButton.small(heroTag:'manager-full-map-refresh',onPressed:refresh,backgroundColor:orange,foregroundColor:navy,child:const Icon(Icons.refresh)))
   ]));
+ }
+}
+
+
+class DriverRouteReplayPage extends StatefulWidget{
+ const DriverRouteReplayPage({super.key,required this.driverName,required this.date,required this.points});
+ final String driverName,date;final List<LatLng> points;
+ @override State<DriverRouteReplayPage> createState()=>_DriverRouteReplayPageState();
+}
+class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
+ final MapController controller=MapController();
+ Timer? timer;int index=0;bool playing=false,ready=false;
+ @override void dispose(){timer?.cancel();super.dispose();}
+ void togglePlayback(){
+  if(playing){timer?.cancel();setState(()=>playing=false);return;}
+  if(index>=widget.points.length-1)setState(()=>index=0);
+  setState(()=>playing=true);
+  timer=Timer.periodic(const Duration(milliseconds:450),(_){
+   if(!mounted)return;
+   if(index>=widget.points.length-1){timer?.cancel();setState(()=>playing=false);return;}
+   setState(()=>index++);
+   if(ready)controller.move(widget.points[index],16);
+  });
+ }
+ @override Widget build(BuildContext context){
+  final visible=widget.points.take(index+1).toList();
+  final current=widget.points[index];
+  final start=widget.points.first,end=widget.points.last;
+  return Scaffold(
+   appBar:AppBar(title:Column(crossAxisAlignment:CrossAxisAlignment.end,mainAxisSize:MainAxisSize.min,children:[Text('سجل حركة ${widget.driverName}'),Text(widget.date,style:const TextStyle(fontSize:12))])),
+   body:Column(children:[
+    Expanded(child:FlutterMap(mapController:controller,options:MapOptions(initialCenter:start,initialZoom:15,onMapReady:(){ready=true;controller.fitCamera(CameraFit.coordinates(coordinates:widget.points,minZoom:12,maxZoom:17,padding:const EdgeInsets.all(36)));}),children:[
+     TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
+     if(visible.length>1)PolylineLayer(polylines:[Polyline(points:visible,color:blue,strokeWidth:5)]),
+     MarkerLayer(markers:[
+      Marker(point:start,width:38,height:38,child:const Icon(Icons.trip_origin,color:Colors.green,size:30)),
+      Marker(point:end,width:38,height:38,child:const Icon(Icons.flag_circle,color:Colors.red,size:32)),
+      Marker(point:current,width:54,height:58,child:Container(decoration:BoxDecoration(color:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:7)]),child:const TrkeBike3D()))
+     ]),
+     const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
+    ])),
+    Container(padding:const EdgeInsets.fromLTRB(16,12,16,20),decoration:BoxDecoration(color:Theme.of(context).cardColor,borderRadius:const BorderRadius.vertical(top:Radius.circular(20)),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.08),blurRadius:12)]),child:Column(children:[
+     Row(children:[Text('بداية المسار',style:TextStyle(color:Colors.green.shade700,fontWeight:FontWeight.bold)),const Spacer(),Text('${index+1} / ${widget.points.length}',style:const TextStyle(fontWeight:FontWeight.bold)),const Spacer(),const Text('نهاية المسار',style:TextStyle(color:Colors.red,fontWeight:FontWeight.bold))]),
+     Slider(value:index.toDouble(),min:0,max:math.max(1,widget.points.length-1).toDouble(),onChanged:(v){timer?.cancel();setState(()=>{index=v.round(),playing=false});if(ready)controller.move(widget.points[index],16);}),
+     Row(children:[IconButton.filled(onPressed:togglePlayback,icon:Icon(playing?Icons.pause:Icons.play_arrow)),const SizedBox(width:10),Expanded(child:Text(playing?'تتم إعادة تشغيل حركة السائق':'حرّك المؤشر لمراجعة المسار',textAlign:TextAlign.right)),Text('${(index/math.max(1,widget.points.length-1)*100).round()}%')])
+    ]))
+   ])
+  );
  }
 }
 
@@ -925,7 +1085,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      if(routePoints.length>1)PolylineLayer(polylines:[Polyline(points:routePoints,color:blue,strokeWidth:5)]),
      MarkerLayer(markers:[
       if(position!=null)Marker(point:center,width:76,height:82,child:Column(mainAxisSize:MainAxisSize.min,children:[
-       Transform.rotate(angle:heading*math.pi/180,child:const Icon(Icons.motorcycle,color:Color(0xff1261c9),size:48)),
+       Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D()),
        Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:const Text('موقعي الآن',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:11)))
       ])),
       ...valid.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:50,height:54,child:GestureDetector(onTap:()=>widget.onConfirm(r),child:Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(25),boxShadow:[const BoxShadow(color:Colors.black26,blurRadius:5)]),child:Icon(_icon(c),color:_color(c),size:32))));})
@@ -1721,7 +1881,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
    if(permission!=LocationPermission.always)throw Exception('يلزم اختيار «السماح طوال الوقت» لتفعيل التتبع عند إطفاء الشاشة');
   }
  }
- Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{await ensureLocationPermissions();await startBackgroundTracking();setState(()=>{tracking=true,status='التتبع يعمل في الخلفية طوال مدة الشفت'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:15),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));await Api.call('POST','/locations',{'latitude':v.latitude,'longitude':v.longitude,'accuracy':v.accuracy});final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
+ Future<void> toggle()async{if(tracking)return;if(!activeShift){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('زر GPS متاح أثناء الشفت المحدد من الإدارة فقط')));return;}setState(()=>busy=true);try{await ensureLocationPermissions();await startBackgroundTracking();setState(()=>{tracking=true,status='التتبع يعمل في الخلفية طوال مدة الشفت'});sub=Geolocator.getPositionStream(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,distanceFilter:5)).listen((v)async{try{final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}if(previous!=null)km+=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/1000;_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted){setState(()=>status=e.toString().replaceFirst('Exception: ',''));if(e.toString().contains('خارج وقت الشفت')){await stopGps('انتهى وقت الشفت');await loadShift();}}}},onError:(e){if(mounted)setState(()=>status='خطأ في GPS: '+e.toString());});heartbeat=Timer.periodic(const Duration(seconds:5),(_)async{try{if(!activeShift){await stopGps('انتهى وقت الشفت');return;}final v=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high));final motionNow=DateTime.now();if(previous!=null&&lastPositionAt!=null){final ms=motionNow.difference(lastPositionAt!).inMilliseconds;if(ms>0)speedKmh=Geolocator.distanceBetween(previous!.latitude,previous!.longitude,v.latitude,v.longitude)/ms*3600;}_updateDriverHeading(v);previous=v;lastPositionAt=motionNow;if(speedKmh>1){if(!bikeWheelController.isAnimating)bikeWheelController.repeat();}else{bikeWheelController.stop();}current=v;if(mounted){setState(()=>status='آخر إرسال: '+TimeOfDay.fromDateTime(baghdadNow()).format(context));_followDriver(v);}}catch(e){if(mounted)setState(()=>status='تعذر تحديث الموقع: '+e.toString());}});}catch(e){if(mounted)setState(()=>status=e.toString().replaceFirst('Exception: ',''));}finally{if(mounted)setState(()=>busy=false);}}
  Future<void> endShift()async{final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('هل أنت متأكد من إنهاء الشفت؟'),content:const Text('سيتم إنهاء دوامك وإيقاف التتبع بعد التأكيد.'),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('تأكيد إنهاء الشفت'))]));if(ok!=true)return;setState(()=>ending=true);try{await Api.call('POST','/shift/end');await stopGps('انتهى دوامك. تم إيقاف GPS والتتبع في الخلفية.');await loadShift();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنهاء الشفت بنجاح')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString().replaceFirst('Exception: ',''))));}finally{if(mounted)setState(()=>ending=false);}}
  Future<void> openWhatsApp()async{final uri=Uri.parse('whatsapp://send');try{final ok=await launchUrl(uri,mode:LaunchMode.externalApplication);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب؛ تأكد من تثبيته على الهاتف.')));}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب؛ تأكد من تثبيته على الهاتف.')));}}
  Future<void> callManager()async{final phone=MANAGER_PHONE.trim();if(phone.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أضف رقم المدير في الثابت MANAGER_PHONE أعلى الملف أولاً.')));return;}final uri=Uri(scheme:'tel',path:phone);try{final ok=await launchUrl(uri,mode:LaunchMode.externalApplication);if(!ok&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح تطبيق الاتصال.')));}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح تطبيق الاتصال.')));}}

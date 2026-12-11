@@ -358,7 +358,7 @@ jobs:
           if gradle is None:
               raise SystemExit("Generated Android app Gradle file was not found")
           source = gradle.read_text()
-          patterns = [(r"minSdk\\s*=\\s*flutter\\.minSdkVersion", "minSdk = 24"), (r"minSdkVersion\\s+flutter\\.minSdkVersion", "minSdkVersion 24")]
+          patterns = [(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24"), (r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24")]
           for pattern, replacement in patterns:
               source, count = re.subn(pattern, replacement, source, count=1)
               if count:
@@ -366,7 +366,7 @@ jobs:
                   print("Set MapLibre minimum Android API to 24.")
                   break
           else:
-              if re.search(r"minSdk(?:Version)?\\s*(?:=\\s*)?24", source):
+              if re.search(r"minSdk(?:Version)?\s*(?:=\s*)?24", source):
                   print("MapLibre minimum Android API is already 24 or higher.")
               else:
                   raise SystemExit("Could not safely set Android minSdk to API 24")

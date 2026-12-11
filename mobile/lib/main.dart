@@ -889,8 +889,8 @@ class _TrkeBike3DPainter extends CustomPainter{
   canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(33,49,34,40),const Radius.circular(15)),body);
   canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(39,55,22,29),const Radius.circular(10)),dark);
   canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(43,57,14,24),const Radius.circular(7)),Paint()..color=const Color(0xff263b55));
-  canvas.drawPath(Path()..moveTo(34,57)..quadraticBezierTo(17,68,34,83)..lineTo(39,77)..lineTo(39,62)..close(),body);
-  canvas.drawPath(Path()..moveTo(66,57)..quadraticBezierTo(83,68,66,83)..lineTo(61,77)..lineTo(61,62)..close(),body);
+  canvas.drawPath(ui.Path()..moveTo(34,57)..quadraticBezierTo(17,68,34,83)..lineTo(39,77)..lineTo(39,62)..close(),body);
+  canvas.drawPath(ui.Path()..moveTo(66,57)..quadraticBezierTo(83,68,66,83)..lineTo(61,77)..lineTo(61,62)..close(),body);
   final handle=Paint()..color=const Color(0xffcbd5e1)..strokeWidth=5..strokeCap=StrokeCap.round;
   canvas.drawLine(const Offset(37,52),const Offset(20,43),handle);
   canvas.drawLine(const Offset(63,52),const Offset(80,43),handle);

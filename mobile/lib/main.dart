@@ -28,12 +28,9 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'onesignal_service.dart';
+import 'map_style_config.dart';
 
 const apiBase=String.fromEnvironment('API_URL',defaultValue:'https://trke1-backend-production.up.railway.app');
-const String _tarekyPublicKey = String.fromEnvironment('TAREKY_PUBLIC_KEY');
-String get _trkeMapStyleUrl => _tarekyPublicKey.isNotEmpty
-    ? 'https://api.tareky.com/v1/styles/light?lang=ar&access_token=$_tarekyPublicKey'
-    : 'https://tiles.openfreemap.org/styles/positron';
 
 // Release 1.7.14: synchronized community road reports on manager and driver maps.
 const String trke1Version = '1.7.19';
@@ -996,7 +993,7 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
   final external=trafficIncidents.where((f)=>f is Map&&f['geometry'] is Map&&f['geometry']['type']=='Point'&&f['geometry']['coordinates'] is List&&f['geometry']['coordinates'].length>=2).toList();
   return Scaffold(appBar:AppBar(title:const Text('خريطة المدير — ملء الشاشة'),actions:[IconButton(onPressed:refresh,icon:const Icon(Icons.refresh))]),body:Stack(children:[
    ml.MapLibreMap(
-    options:ml.MapOptions(style:ml.MapStyle.url(_trkeMapStyleUrl),initCamera:ml.CameraUpdate.position(center:center,zoom:valid.isEmpty?11:13),movements:const ml.MapMovements(pitch:false)),
+    options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:center,zoom:valid.isEmpty?11:13),movements:const ml.MapMovements(pitch:false)),
     onMapCreated:(c){mapController=c;ready=true;},
     layers:[
      if(activeZones.isNotEmpty)ml.PolygonLayer(polygons:activeZones.map(_zonePolygon).toList(),color:ml.Literal<Color>(blue.withOpacity(.10)),outlineColor:const ml.Literal<Color>(blue)),
@@ -1149,7 +1146,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
    appBar:AppBar(title:const Text('الملاحة والخريطة المباشرة'),actions:[IconButton(tooltip:'موقعي',onPressed:()=>_refreshPosition(),icon:const Icon(Icons.my_location))]),
    body:Stack(children:[
     ml.MapLibreMap(
-     options:ml.MapOptions(style:ml.MapStyle.url(_trkeMapStyleUrl),initCamera:ml.CameraUpdate.position(center:center,zoom:position==null?11:17),movements:const ml.MapMovements(pitch:false)),
+     options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:center,zoom:position==null?11:17),movements:const ml.MapMovements(pitch:false)),
      onMapCreated:(c){mapController=c;ready=true;},
      layers:[
       if(route.length>1)ml.PolylineLayer(polylines:[ml.Feature<ml.LineString>(geometry:ml.LineString.from(route))],color:const ml.Literal<Color>(blue),width:const ml.Literal<double>(5)),

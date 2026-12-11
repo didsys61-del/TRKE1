@@ -358,7 +358,13 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
   if(trafficIncidentCache.payload&&Date.now()<trafficIncidentCache.expiresAt) return res.json(trafficIncidentCache.payload);
   const response=await fetch("https://api.tareky.com/v1/feeds/incidents.geojson",{headers:{Authorization:"Bearer "+secret,Accept:"application/geo+json, application/json"},signal:AbortSignal.timeout(8000)});
   if(!response.ok){
-   if(response.status===429) return res.status(200).json({available:false,source:"tareky",features:[],retryAfter:response.headers.get("retry-after")||null});
+   if(response.status===429){
+    const retryAfter=response.headers.get("retry-after");
+    const retrySeconds=Number(retryAfter);
+    const payload={available:false,source:"tareky",features:[],retryAfter:retryAfter||null};
+    trafficIncidentCache={expiresAt:Date.now()+(Number.isFinite(retrySeconds)?Math.max(300000,retrySeconds*1000):300000),payload};
+    return res.status(200).json(payload);
+   }
    console.error("Tareky incident feed failed",response.status);
    return res.status(502).json({error:"تعذر جلب موجز الحوادث الخارجي"});
   }

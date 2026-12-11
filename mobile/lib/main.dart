@@ -563,7 +563,28 @@ class _ManagerState extends State<ManagerPage> with WidgetsBindingObserver{
    if(mounted)setState((){});
   }
  }
-addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();final ok=await showDialog<bool>(context:context,builder:(x)=>AlertDialog(title:const Text('إضافة سائق'),content:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)'))]),actions:[TextButton(onPressed:()=>Navigator.pop(x,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(x,true),child:const Text('إنشاء'))]));if(ok==true){try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}n.dispose();u.dispose();p.dispose();}
+Future<void> addDriver() async {
+  final n=TextEditingController(),u=TextEditingController(),p=TextEditingController();
+  String role='driver';
+  final ok=await showDialog<bool>(context:context,builder:(dialogContext)=>StatefulBuilder(builder:(ctx,setDialogState)=>AlertDialog(
+   title:Text(role=='employee'?'إضافة موظف ميداني':'إضافة سائق'),
+   content:Column(mainAxisSize:MainAxisSize.min,children:[
+    DropdownButtonFormField<String>(value:role,decoration:const InputDecoration(labelText:'نوع الحساب'),items:const [
+     DropdownMenuItem(value:'driver',child:Text('سائق دراجة نارية')),
+     DropdownMenuItem(value:'employee',child:Text('موظف ميداني')),
+    ],onChanged:(value)=>setDialogState(()=>role=value??'driver')),
+    TextField(controller:n,decoration:const InputDecoration(labelText:'الاسم الكامل')),
+    TextField(controller:u,decoration:const InputDecoration(labelText:'اسم المستخدم')),
+    TextField(controller:p,decoration:const InputDecoration(labelText:'كلمة المرور (8 أحرف على الأقل)')),
+   ]),
+   actions:[TextButton(onPressed:()=>Navigator.pop(dialogContext,false),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(dialogContext,true),child:const Text('إنشاء'))],
+  )));
+  if(ok==true){
+   try{await Api.call('POST','/drivers',{'fullName':n.text.trim(),'username':u.text.trim(),'password':p.text,'role':role});await load();}
+   catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
+  }
+  n.dispose();u.dispose();p.dispose();
+ }
  Future<void> toggle(dynamic d)async{try{await Api.call('PATCH','/drivers/'+d['id'].toString(),{'active':d['active']!=true});await load();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}
  Future<void> driverWorkSettings() async {
   await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pale,builder:(sheetContext)=>SafeArea(child:Padding(padding:const EdgeInsets.all(16),child:Column(mainAxisSize:MainAxisSize.min,children:[
@@ -635,7 +656,7 @@ addDriver()async{final n=TextEditingController(),u=TextEditingController(),p=Tex
    ])),
    const SizedBox(height:17),
    Row(children:[TextButton.icon(onPressed:()=>setState(()=>tab=1),icon:const Icon(Icons.arrow_back_ios,size:13),label:const Text('عرض الخريطة')),const Spacer(),Text('ملخص الأسطول اليوم',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:Theme.of(context).brightness==Brightness.dark?const Color(0xffe2e8f0):navy))]),
-   GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:9,crossAxisSpacing:9,childAspectRatio:1.65,children:[tile('سائقون نشطون',active.toString(),Icons.delivery_dining,const Color(0xff0868d9)),tile('إجمالي السائقين',drivers.length.toString(),Icons.groups,const Color(0xff07965b)),tile('مواقع مستلمة',online.toString(),Icons.location_on,orange),tile('مسافة اليوم',total.toStringAsFixed(1)+' كم',Icons.route,const Color(0xff6844c7))]),
+   GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:9,crossAxisSpacing:9,childAspectRatio:1.65,children:[tile('الميدانيون النشطون',active.toString(),Icons.delivery_dining,const Color(0xff0868d9)),tile('إجمالي الميدانيين',drivers.length.toString(),Icons.groups,const Color(0xff07965b)),tile('مواقع مستلمة',online.toString(),Icons.location_on,orange),tile('مسافة اليوم',total.toStringAsFixed(1)+' كم',Icons.route,const Color(0xff6844c7))]),
    const SizedBox(height:20),
    Row(children:[TextButton(onPressed:()=>setState(()=>tab=2),child:const Text('إدارة السائقين')),const Spacer(),Text('السائقون على الطريق',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold,color:Theme.of(context).brightness==Brightness.dark?const Color(0xffe2e8f0):navy))]),
    TextField(onChanged:(v)=>setState(()=>driverSearch=v),textAlign:TextAlign.right,decoration:InputDecoration(hintText:'ابحث عن سائق بالاسم',prefixIcon:const Icon(Icons.search),filled:true,fillColor:Theme.of(context).cardColor,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))),
@@ -1147,7 +1168,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
     ),
     Positioned(top:10,left:10,right:10,child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:11),decoration:BoxDecoration(color:navy.withOpacity(.94),borderRadius:BorderRadius.circular(15)),child:Row(children:[
      const Icon(Icons.navigation,color:Colors.white),const SizedBox(width:9),Expanded(child:Text(position==null?'بانتظار تحديد موقعك':'الموقع المباشر • ${valid.length+external.length} بلاغ وحادث',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))),
-     Text(position==null?'--':position!.speed.isFinite?'\${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
+     Text(position==null?'--':position!.speed.isFinite?'${(position!.speed*3.6).clamp(0,220).toStringAsFixed(0)} كم/س':'--',style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold))
     ]))),
     Positioned(right:10,top:92,child:Column(children:[
      FloatingActionButton.small(heroTag:'driver-fullmap-plus',onPressed:()=>mapController?.moveCamera(ml.CameraUpdate.position(center:center,zoom:18)),backgroundColor:Colors.white,foregroundColor:navy,child:const Icon(Icons.add)),
@@ -1616,7 +1637,8 @@ class _ChatPageState extends State<ChatPage> {
   if(widget.otherId==null)_resolveCallRecipient();
   timer=Timer.periodic(const Duration(seconds:4),(_)=>load());
   socket=io.io(apiBase,io.OptionBuilder().setTransports(['websocket']).setAuth({'token':Api.token}).disableAutoConnect().build());
-  socket!.on('message:new',(payload){load();if(Api.user?['role']=='driver')_playIncomingSound();});
+  socket!.on('message:new',(payload){load();if(Api.user?['role']!='manager')_playIncomingSound();});
+  socket!.on('message:delivered',(_)=>load());
   socket!.on('chat:typing',(payload){if(!mounted)return;final id=payload?['userId']?.toString();if(id!=null&&id!=Api.user?['id']?.toString())setState(()=>otherTyping=payload['typing']==true);});
   socket!.on('call:offer',_onIncomingOffer);
   socket!.on('call:answer',_onCallAnswer);
@@ -1635,6 +1657,9 @@ class _ChatPageState extends State<ChatPage> {
    if(!mounted)return;
    final rows=List<dynamic>.from(r['messages']??[]);
    setState(()=>{messages=rows,error=null});
+   final myId=Api.user?['id']?.toString();
+   final undelivered=rows.where((m)=>m['recipient_id']?.toString()==myId&&m['delivered_at']==null).map((m)=>int.tryParse((m['id']??'').toString())).whereType<int>().toList();
+   if(undelivered.isNotEmpty) await Api.call('PATCH','/messages/delivered',{'ids':undelivered});
    if(widget.otherId!=null) await Api.call('PATCH','/messages/read',{'senderId':widget.otherId});
    else if(!isManager) await Api.call('PATCH','/messages/read',{});
    WidgetsBinding.instance.addPostFrameCallback((_){if(scroll.hasClients)scroll.jumpTo(scroll.position.maxScrollExtent);});
@@ -1822,7 +1847,7 @@ class _ChatPageState extends State<ChatPage> {
     if(error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(error!,style:const TextStyle(color:Colors.red))),
     Expanded(child:messages.isEmpty?const Center(child:Text('لا توجد رسائل بعد. ابدأ المحادثة الآن.',style:TextStyle(color:Colors.black54))):ListView.builder(controller:scroll,padding:const EdgeInsets.all(12),itemCount:messages.length,itemBuilder:(c,i){
      final m=messages[i];final mine=m['sender_id'].toString()==myId.toString();final when=baghdadDateTime(m['created_at']);
-     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):const Color(0xffedf2fa),borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[_messageBody(m['body']),const SizedBox(height:4),Text(when==null?'':TimeOfDay.fromDateTime(when).format(context),style:const TextStyle(fontSize:10,color:Colors.black54))])));
+     return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(constraints:const BoxConstraints(maxWidth:310),margin:const EdgeInsets.symmetric(vertical:5),padding:const EdgeInsets.symmetric(horizontal:13,vertical:9),decoration:BoxDecoration(color:mine?const Color(0xffdceaff):const Color(0xffedf2fa),borderRadius:BorderRadius.only(topLeft:const Radius.circular(15),topRight:const Radius.circular(15),bottomLeft:Radius.circular(mine?15:3),bottomRight:Radius.circular(mine?3:15))),child:Column(crossAxisAlignment:CrossAxisAlignment.end,children:[_messageBody(m['body']),const SizedBox(height:4),Row(mainAxisSize:MainAxisSize.min,children:[Text(when==null?'':TimeOfDay.fromDateTime(when).format(context),style:const TextStyle(fontSize:10,color:Colors.black54)),if(mine)Padding(padding:const EdgeInsets.only(left:6),child:Text(m['read_at']!=null?'• مقروء':m['delivered_at']!=null?'• تم التسليم':'• تم الإرسال',style:const TextStyle(fontSize:10,color:Colors.black54)))])])));
     })),
     SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(6,7,6,10),child:Row(children:[
      IconButton(onPressed:sending?null:()=>showModalBottomSheet(context:context,builder:(_)=>SafeArea(child:Wrap(children:[ListTile(leading:const Icon(Icons.photo_library),title:const Text('اختيار صورة'),onTap:(){Navigator.pop(context);_pickImage(ImageSource.gallery);}),ListTile(leading:const Icon(Icons.camera_alt),title:const Text('التقاط صورة'),onTap:(){Navigator.pop(context);_pickImage(ImageSource.camera);})]))),icon:const Icon(Icons.image,color:blue)),
@@ -1961,7 +1986,7 @@ Future<void> stopGps(String message)async{await sub?.cancel();sub=null;heartbeat
   const Divider(),
   ListTile(leading:const Icon(Icons.logout,color:Colors.red),title:const Text('تسجيل الخروج'),onTap:(){Navigator.pop(context);if(tracking){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا يمكن تسجيل الخروج أثناء الدوام. أنهِ الدوام أولاً.')));}else logout(context);})
  ]))),
- appBar:AppBar(title:const Text('الرئيسية'),actions:[
+ appBar:AppBar(title:Text(Api.user?['role']=='employee'?'الرئيسية - الموظف':'الرئيسية - السائق'),actions:[
   IconButton(tooltip:'محادثات الموظفين',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const MessageContactsPage())),icon:const Icon(Icons.people_outline)),
   IconButton(tooltip:'محادثة مع الإدارة',onPressed:()async{setState(()=>unreadMessages=0);await Navigator.push(context,MaterialPageRoute(builder:(_)=>const ChatPage(otherName:'الإدارة')));await refreshUnreadMessages();},icon:Stack(clipBehavior:Clip.none,children:[
    const Icon(Icons.chat_bubble_outline),

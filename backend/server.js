@@ -622,7 +622,7 @@ app.get("/drivers/:id/daily-report",auth,managerOnly,asyncRoute(async(req,res)=>
 app.post("/messages",auth,asyncRoute(async(req,res)=>{
   let {recipientId,body}=req.body || {};
   if(!body || String(body).trim().length>2000) return res.status(400).json({error:"رسالة أو مستلم غير صالح"});
-  if(req.user.role==="driver" && !recipientId) {
+  if(isFieldRole(req.user.role) && !recipientId) {
     const manager=await pool.query("SELECT id FROM users WHERE role='manager' AND active=TRUE ORDER BY id LIMIT 1");
     recipientId=manager.rows[0]?.id;
   }
@@ -630,7 +630,7 @@ app.post("/messages",auth,asyncRoute(async(req,res)=>{
   const recipient=await pool.query("SELECT id,role FROM users WHERE id=$1 AND active=TRUE",[recipientId]);
   if(!recipient.rowCount) return res.status(404).json({error:"المستلم غير موجود"});
   if(String(recipientId)===String(req.user.id)) return res.status(400).json({error:"لا يمكنك مراسلة حسابك"});
-  if(!["manager","driver"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
+  if(!["manager","driver","employee"].includes(recipient.rows[0].role)) return res.status(403).json({error:"نوع الحساب غير مسموح بالمراسلة"});
   if(req.user.role==="manager" && !isFieldRole(recipient.rows[0].role)) return res.status(403).json({error:"يمكن للإدارة مراسلة حسابات الموظفين فقط"});
   const q=await pool.query("INSERT INTO messages(sender_id,recipient_id,body) VALUES($1,$2,$3) RETURNING *",[req.user.id,recipientId,String(body).trim()]);
   io.to(recipient.rows[0].role==="manager"?"managers":`user:${recipientId}`).emit("message:new",q.rows[0]);
@@ -672,7 +672,7 @@ app.get("/messages/contacts",auth,asyncRoute(async(req,res)=>{
   res.json({contacts:q.rows});
 }));
 app.patch("/messages/delivered",auth,asyncRoute(async(req,res)=>{
-  const ids=Array.isArray(req.body?.ids)?req.body.ids.map(v=>String(v)).filter(v=>/^\\d+$/.test(v)).slice(0,200):[];
+  const ids=Array.isArray(req.body?.ids)?req.body.ids.map(v=>String(v)).filter(v=>/^\d+$/.test(v)).slice(0,200):[];
   if(!ids.length) return res.json({ok:true,updated:0});
   const q=await pool.query("UPDATE messages SET delivered_at=COALESCE(delivered_at,NOW()) WHERE recipient_id=$1 AND id=ANY($2::bigint[]) AND delivered_at IS NULL RETURNING id,sender_id,delivered_at",[req.user.id,ids]);
   for(const row of q.rows) io.to(`user:${row.sender_id}`).emit("message:delivered",{messageId:row.id,deliveredAt:row.delivered_at});

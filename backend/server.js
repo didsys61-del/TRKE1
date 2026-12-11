@@ -371,7 +371,7 @@ app.get("/manager/events",auth,managerOnly,asyncRoute(async(_req,res)=>{
   const feed=await response.json();
   const features=Array.isArray(feed?.features)?feed.features.slice(0,500):[];
   const payload={available:true,source:"tareky",features,updatedAt:new Date().toISOString()};
-  trafficIncidentCache={expiresAt:Date.now()+60000,payload};
+  trafficIncidentCache={expiresAt:Date.now()+300000,payload};
   res.json(payload);
  }));
 

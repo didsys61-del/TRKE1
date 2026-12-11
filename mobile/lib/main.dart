@@ -712,10 +712,11 @@ Future<void> addDriver() async {
        final old=t==null||baghdadNow().difference(t).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
        final name=(l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'مستخدم ميداني').toString();
        final heading=l['heading'] is num?(l['heading'] as num).toDouble():0.0;
+       final isEmployee=(l['role']??(ds.isNotEmpty?ds.first['role']:''))=='employee';
        final accuracy=l['accuracy'] is num?(l['accuracy'] as num).toDouble():null;
        return ml.Marker(point:ml.Geographic(lon:(l['longitude'] as num).toDouble(),lat:(l['latitude'] as num).toDouble()),size:const Size(124,82),alignment:Alignment.bottomCenter,child:GestureDetector(onTap:(){if(ds.isNotEmpty)showDriverDetails(ds.first,location:l);},child:Column(mainAxisSize:MainAxisSize.min,children:[
         Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
-        Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
+        Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:isEmployee?const Icon(Icons.person_pin_circle,color:Colors.white,size:40):Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
         if(accuracy!=null)Text('±${accuracy.toStringAsFixed(0)} م',style:const TextStyle(color:navy,fontSize:9,fontWeight:FontWeight.bold))
        ])));
       }),
@@ -888,7 +889,7 @@ class _DriverDetailsPageState extends State<DriverDetailsPage>{
   final lat=n(location?['latitude']),lng=n(location?['longitude']),center=lat!=null&&lng!=null?LatLng(lat,lng):const LatLng(33.3152,44.3661);
   final dark=Theme.of(context).brightness==Brightness.dark,trafficColor=_trafficColor(),name=(widget.driver['full_name']??widget.driver['fullName']??'سائق').toString();
   return Scaffold(appBar:AppBar(title:Text('تفاصيل $name'),actions:[IconButton(onPressed:_refreshLocation,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(14),children:[
-   SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(18),child:ml.MapLibreMap(options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:ml.Geographic(lon:center.longitude,lat:center.latitude),zoom:lat==null?11:16)),onMapCreated:(c){mapController=c;if(lat!=null&&lng!=null)c.moveCamera(ml.CameraUpdate.position(center:ml.Geographic(lon:lng,lat:lat),zoom:16));},children:[if(lat!=null&&lng!=null)ml.WidgetLayer(markers:[ml.Marker(point:ml.Geographic(lon:lng,lat:lat),size:const Size(62,68),alignment:Alignment.bottomCenter,child:const TrkeBike3D())]),const ml.SourceAttribution()]))),
+   SizedBox(height:270,child:ClipRRect(borderRadius:BorderRadius.circular(18),child:ml.MapLibreMap(options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:ml.Geographic(lon:center.longitude,lat:center.latitude),zoom:lat==null?11:16)),onMapCreated:(c){mapController=c;if(lat!=null&&lng!=null)c.moveCamera(ml.CameraUpdate.position(center:ml.Geographic(lon:lng,lat:lat),zoom:16));},children:[if(lat!=null&&lng!=null)ml.WidgetLayer(markers:[ml.Marker(point:ml.Geographic(lon:lng,lat:lat),size:const Size(62,68),alignment:Alignment.bottomCenter,child:widget.driver['role']=='employee'?const Icon(Icons.person_pin_circle,color:blue,size:42):const TrkeBike3D())]),const ml.SourceAttribution()]))),
    const SizedBox(height:12),
    GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,mainAxisSpacing:8,crossAxisSpacing:8,childAspectRatio:1.8,children:[metric('السرعة الحالية',hasSpeedSample?speedKmh.toStringAsFixed(1)+' كم/س':'--',Icons.speed),metric('المسافة اليوم',distanceKm.toStringAsFixed(2)+' كم',Icons.route),metric('الوقت المنقضي من الدوام',_elapsed(),Icons.work_history),metric('آخر تحديث',stamp(location)?.toString().substring(11,16)??'--',Icons.update)]),
    const SizedBox(height:12),
@@ -976,7 +977,7 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
    final points=rows.where((p)=>p['latitude'] is num&&p['longitude'] is num).map((p)=>LatLng((p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())).toList();
    if(!mounted)return;
    if(points.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد نقاط مسجلة لهذا المستخدم اليوم.')));return;}
-   await Navigator.push(context,MaterialPageRoute(builder:(_)=>DriverRouteReplayPage(driverName:(driver['full_name']??driver['fullName']??'المستخدم').toString(),date:date,points:points)));
+   await Navigator.push(context,MaterialPageRoute(builder:(_)=>DriverRouteReplayPage(driverName:(driver['full_name']??driver['fullName']??'المستخدم').toString(),date:date,points:points,isEmployee:driver['role']=='employee')));
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تحميل سجل الحركة: ${e.toString().replaceFirst('Exception: ','')}')));}
  }
  Future<void> refresh()async{
@@ -1029,10 +1030,11 @@ class _ManagerFullMapPageState extends State<_ManagerFullMapPage>{
        final name=(l['full_name']??l['fullName']??(ds.isEmpty?'موظف':ds.first['full_name']??ds.first['fullName'])??'موظف').toString();
        final t=baghdadDateTime(l['recorded_at']);final old=t==null||baghdadNow().difference(t).inMinutes>=2;
        final heading=(l['heading'] is num?(l['heading'] as num).toDouble():0.0);
+       final isEmployee=(l['role']??(ds.isNotEmpty?ds.first['role']:''))=='employee';
        final acc=(l['accuracy'] is num?(l['accuracy'] as num).toDouble():null);
-       return ml.Marker(point:_geo(l['latitude'],l['longitude']),size:const Size(122,78),alignment:Alignment.bottomCenter,child:GestureDetector(onTap:()=>_openDriverHistory(ds.isEmpty?{'id':l['driver_id'],'full_name':name}:ds.first),child:Column(mainAxisSize:MainAxisSize.min,children:[
+       return ml.Marker(point:_geo(l['latitude'],l['longitude']),size:const Size(122,78),alignment:Alignment.bottomCenter,child:GestureDetector(onTap:()=>_openDriverHistory(ds.isEmpty?{'id':l['driver_id'],'full_name':name,'role':l['role']}:ds.first),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10))),
-        Container(width:50,height:50,decoration:BoxDecoration(gradient:LinearGradient(colors:old?[Colors.deepOrange.shade300,Colors.deepOrange.shade900]:[const Color(0xffffd166),orange]),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.28),blurRadius:8,offset:const Offset(0,3))]),child:Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
+        Container(width:50,height:50,decoration:BoxDecoration(gradient:LinearGradient(colors:old?[Colors.deepOrange.shade300,Colors.deepOrange.shade900]:[const Color(0xffffd166),orange]),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.28),blurRadius:8,offset:const Offset(0,3))]),child:isEmployee?const Icon(Icons.person_pin_circle,color:Colors.white,size:40):Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
         if(acc!=null)Text('±${acc.toStringAsFixed(0)} م',style:const TextStyle(fontSize:9,color:navy,fontWeight:FontWeight.bold))
        ])));
       }),
@@ -1066,7 +1068,7 @@ class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
  void _fitRoute(){
   if(!ready||controller==null||widget.points.isEmpty)return;
   final lats=widget.points.map((p)=>p.latitude),lons=widget.points.map((p)=>p.longitude);
-  final south=lats.reduce(math.min),north=lats.reduce(math.max),west=lons.reduce(math.min),east=lons.reduce(math.max);
+  final south=lats.reduce((a,b)=>a<b?a:b),north=lats.reduce((a,b)=>a>b?a:b),west=lons.reduce((a,b)=>a<b?a:b),east=lons.reduce((a,b)=>a>b?a:b);
   controller!.moveCamera(ml.CameraUpdate.bounds(ml.GeoBox(west:west-.001,south:south-.001,east:east+.001,north:north+.001),padding:const EdgeInsets.all(36)));
  }
  void _moveToCurrent(){
@@ -1098,7 +1100,7 @@ class _DriverRouteReplayPageState extends State<DriverRouteReplayPage>{
       ml.WidgetLayer(markers:[
        ml.Marker(point:ml.Geographic(lon:start.longitude,lat:start.latitude),size:const Size.square(38),child:const Icon(Icons.trip_origin,color:Colors.green,size:30)),
        ml.Marker(point:ml.Geographic(lon:end.longitude,lat:end.latitude),size:const Size.square(38),child:const Icon(Icons.flag_circle,color:Colors.red,size:32)),
-       ml.Marker(point:ml.Geographic(lon:current.longitude,lat:current.latitude),size:const Size(54,58),child:Container(decoration:BoxDecoration(color:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:7)]),child:const TrkeBike3D()))
+       ml.Marker(point:ml.Geographic(lon:current.longitude,lat:current.latitude),size:const Size(54,58),child:Container(decoration:BoxDecoration(color:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:7)]),child:widget.isEmployee?const Icon(Icons.person_pin_circle,color:Colors.white,size:42):const TrkeBike3D()))
       ]),
       const ml.SourceAttribution(),
      ],
@@ -1189,7 +1191,7 @@ class _DriverFullMapPageState extends State<_DriverFullMapPage>{
      children:[
       ml.WidgetLayer(markers:[
        if(position!=null)ml.Marker(point:center,size:const Size(88,90),alignment:Alignment.bottomCenter,child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D()),
+        (Api.user?['role']=='employee'?const Icon(Icons.person_pin_circle,color:Colors.white,size:42):Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
         Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:const Text('موقعي الآن',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:11)))
        ])),
        ...valid.map((r){final d=Map<String,dynamic>.from(r['details']);final c=(d['category']??'').toString();return ml.Marker(point:_geo((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),size:const Size.square(50),child:GestureDetector(onTap:()=>widget.onConfirm(r),child:Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(25),boxShadow:[const BoxShadow(color:Colors.black26,blurRadius:5)]),child:Icon(_icon(c),color:_color(c),size:32))));}),
@@ -2056,7 +2058,7 @@ Text('موقعك المباشر على الخريطة',textAlign:TextAlign.right
   SizedBox(key:_driverMapKey,height:320,child:ClipRRect(borderRadius:BorderRadius.circular(16),child:Stack(children:[
    ml.MapLibreMap(options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:ml.Geographic(lon:center.longitude,lat:center.latitude),zoom:current==null?11:16),movements:const ml.MapMovements(pitch:false)),onMapCreated:(c){_driverMapController=c;_driverMapReady=true;if(current!=null)_followDriver(current!);},children:[
     ml.WidgetLayer(markers:[
-     if(current!=null)ml.Marker(point:ml.Geographic(lon:current!.longitude,lat:current!.latitude),size:const Size(76,82),alignment:Alignment.bottomCenter,child:Column(mainAxisSize:MainAxisSize.min,children:[Transform.rotate(angle:driverHeading*math.pi/180,child:const TrkeBike3D()),Container(padding:const EdgeInsets.symmetric(horizontal:6,vertical:2),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8),boxShadow:[BoxShadow(color:Colors.black26,blurRadius:4)]),child:const Text('موقعي',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10)))])),
+     if(current!=null)ml.Marker(point:ml.Geographic(lon:current!.longitude,lat:current!.latitude),size:const Size(76,82),alignment:Alignment.bottomCenter,child:Column(mainAxisSize:MainAxisSize.min,children:[(Api.user?['role']=='employee'?const Icon(Icons.person_pin_circle,color:blue,size:42):Transform.rotate(angle:driverHeading*math.pi/180,child:const TrkeBike3D())),Container(padding:const EdgeInsets.symmetric(horizontal:6,vertical:2),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8),boxShadow:[BoxShadow(color:Colors.black26,blurRadius:4)]),child:const Text('موقعي',style:TextStyle(color:Colors.white,fontWeight:FontWeight.bold,fontSize:10)))])),
      ...roadReports.where((r)=>r['details'] is Map && r['details']['latitude'] is num && r['details']['longitude'] is num).map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=_roadReportColor(category);return ml.Marker(point:ml.Geographic(lon:(d['longitude'] as num).toDouble(),lat:(d['latitude'] as num).toDouble()),size:const Size.square(48),child:GestureDetector(onTap:()=>confirmRoadReport(r),child:Icon(_roadReportIcon(category),color:color,size:34)));})
     ]),
     const ml.SourceAttribution(),

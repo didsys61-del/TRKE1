@@ -41,6 +41,16 @@ const String MANAGER_PHONE = '';
 DateTime baghdadNow()=>DateTime.now().toUtc().add(const Duration(hours:3));
 DateTime? baghdadDateTime(dynamic value){final d=DateTime.tryParse((value??'').toString());return d==null?null:d.toUtc().add(const Duration(hours:3));}
 DateTime baghdadToUtc(DateTime d)=>DateTime.utc(d.year,d.month,d.day,d.hour,d.minute).subtract(const Duration(hours:3));
+ml.Feature<ml.Polygon> _trkeZonePolygon(dynamic z){
+ final lat=(z['latitude'] as num).toDouble(),lon=(z['longitude'] as num).toDouble();
+ final radius=((z['radius_m'] as num?)?.toDouble()??100).clamp(10,50000);
+ final latScale=radius/111320.0;
+ final lonScale=radius/(111320.0*math.cos(lat*math.pi/180).abs().clamp(.01,1));
+ final ring=List<ml.Geographic>.generate(40,(i){final a=2*math.pi*i/40;return ml.Geographic(lon:lon+math.cos(a)*lonScale,lat:lat+math.sin(a)*latScale);});
+ ring.add(ring.first);
+ return ml.Feature<ml.Polygon>(geometry:ml.Polygon.from([ring]));
+}
+
 const secureStore=FlutterSecureStorage();
 const bgChannelId='trke1_location_tracking';
 final bgNotifications=FlutterLocalNotificationsPlugin();
@@ -667,14 +677,18 @@ Future<void> addDriver() async {
  Widget empty(String t,String s)=>Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[const Icon(Icons.location_searching,color:blue,size:36),Text(t,style:const TextStyle(fontWeight:FontWeight.bold)),Text(s,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))]));
  Widget locationTile(dynamic l){final t=baghdadDateTime(l['recorded_at']);final dark=Theme.of(context).brightness==Brightness.dark;final ds=drivers.where((x)=>x['id'].toString()==(l['driver_id']??'').toString()).toList();final fresh=ds.isNotEmpty&&ds.first['active']==true&&locationIsFresh(l);final dot=fresh?Colors.green:(t==null?Colors.grey:Colors.deepOrange);return Card(color:dark?const Color(0xff1e293b):Colors.white,elevation:0,child:Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(children:[ListTile(leading:CircleAvatar(backgroundColor:dark?const Color(0xff334155):const Color(0xffe8f0ff),child:Icon(Icons.delivery_dining,color:dark?Colors.white:blue)),title:Text((l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'سائق').toString(),textAlign:TextAlign.right,style:TextStyle(color:dark?Colors.white:Colors.black87,fontWeight:FontWeight.bold)),onTap:ds.isEmpty?null:()=>showDriverDetails(ds.first,location:l),subtitle:Text(t==null?'لم يصل تحديث بعد':'آخر تحديث '+TimeOfDay.fromDateTime(t).format(context),textAlign:TextAlign.right,style:TextStyle(color:dark?const Color(0xff94a3b8):Colors.black54)),trailing:Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.circle,color:dot,size:10),const SizedBox(height:4),Text(fresh?'نشط':t==null?'بلا تحديث':'متأخر',style:TextStyle(fontSize:10,color:dot))])),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton.icon(onPressed:()=>setState(()=>{focusDriverId=(l['driver_id']??'').toString(),tab=1}),icon:const Icon(Icons.map_outlined,size:18),label:const Text('عرض على الخريطة')),TextButton.icon(onPressed:ds.isEmpty?null:()=>callDriver(ds.first),icon:const Icon(Icons.call,size:18),label:const Text('اتصال')),const SizedBox(width:8)])])));}
  Widget mapView(){
-  final valid=locations.where((l)=>l['latitude']!=null&&l['longitude']!=null).toList();
+  final valid=locations.where((l)=>l['latitude'] is num&&l['longitude'] is num).toList();
   final stale=valid.where((l){final t=baghdadDateTime(l['recorded_at']);return t==null||baghdadNow().difference(t).inMinutes>=2;}).length;
   final fresh=valid.length-stale;
-  final pts=valid.map((l)=>LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble())).toList();final focused=valid.where((l)=>l['driver_id'].toString()==focusDriverId).toList();final mapCenter=focused.isNotEmpty?LatLng((focused.first['latitude'] as num).toDouble(),(focused.first['longitude'] as num).toDouble()):(pts.isEmpty?const LatLng(33.3152,44.3661):pts.first);
+  final focused=valid.where((l)=>l['driver_id'].toString()==focusDriverId).toList();
+  final mapCenter=focused.isNotEmpty?focused.first:(valid.isEmpty?null:valid.first);
+  final center=mapCenter==null?const ml.Geographic(lon:44.3661,lat:33.3152):ml.Geographic(lon:(mapCenter['longitude'] as num).toDouble(),lat:(mapCenter['latitude'] as num).toDouble());
+  final activeZones=zones.where((z)=>z['active']==true&&z['latitude'] is num&&z['longitude'] is num).toList();
+  final hazards=roadReports.where((r)=>r['details'] is Map&&r['details']['latitude'] is num&&r['details']['longitude'] is num).toList();
   return Column(children:[
    Padding(padding:const EdgeInsets.fromLTRB(12,10,12,6),child:Row(children:[
     IconButton(tooltip:'فتح خريطة المدير بملء الشاشة',onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const _ManagerFullMapPage())),icon:const Icon(Icons.fullscreen,color:navy)),
-    const Spacer(),const Text('المتابعة المباشرة للسائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))
+    const Spacer(),const Text('المتابعة المباشرة للموظفين والسائقين',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:navy))
    ])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Row(children:[
     Expanded(child:Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(12)),child:Column(children:[Text(fresh.toString(),style:const TextStyle(color:Colors.green,fontSize:20,fontWeight:FontWeight.bold)),const Text('موقع حديث',style:TextStyle(fontSize:11))]))),
@@ -683,25 +697,34 @@ Future<void> addDriver() async {
     const SizedBox(width:8),
     Expanded(child:Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(12)),child:Column(children:[Text(valid.length.toString(),style:const TextStyle(color:blue,fontSize:20,fontWeight:FontWeight.bold)),const Text('على الخريطة',style:TextStyle(fontSize:11))])))
    ])),
-   if(stale>0)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfffff1df),borderRadius:BorderRadius.circular(12)),child:Text('مساعد المتابعة: يوجد $stale سائق/سائقين لم يصل موقعهم خلال آخر دقيقتين. تواصل معهم للتأكد من اتصال GPS.',textAlign:TextAlign.right,style:const TextStyle(color:Color(0xff8a4b00),fontSize:12)))),
-   Expanded(child:FlutterMap(options:MapOptions(initialCenter:mapCenter,initialZoom:focusDriverId!=null?16:(pts.isEmpty?11:13)),children:[
-    TileLayer(urlTemplate:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',userAgentPackageName:'com.trke1.app'),
-    CircleLayer(circles:zones.where((z)=>z['active']==true).map((z)=>CircleMarker(point:LatLng((z['latitude'] as num).toDouble(),(z['longitude'] as num).toDouble()),radius:(z['radius_m'] as num).toDouble(),useRadiusInMeter:true,color:blue.withOpacity(.12),borderColor:blue,borderStrokeWidth:2)).toList()),
-    MarkerLayer(markers:roadReports.where((r)=>r['details'] is Map && r['details']['latitude'] is num && r['details']['longitude'] is num).map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=category=='congestion'?Colors.deepOrange:category=='accident'?Colors.red:Colors.amber.shade800;return Marker(point:LatLng((d['latitude'] as num).toDouble(),(d['longitude'] as num).toDouble()),width:44,height:44,child:GestureDetector(onTap:()=>closeRoadReport(r),child:Icon(category=='congestion'?Icons.traffic:category=='accident'?Icons.car_crash:Icons.warning_amber_rounded,color:color,size:34)));}).toList()),
-     MarkerLayer(markers:valid.map((l){
-     final t=baghdadDateTime(l['recorded_at']);
-     final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();
-     final old=t==null||baghdadNow().difference(t!).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
-     final name=(l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'سائق').toString();
-     return Marker(point:LatLng((l['latitude'] as num).toDouble(),(l['longitude'] as num).toDouble()),width:124,height:76,child:GestureDetector(onTap:(){final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();if(ds.isNotEmpty)showDriverDetails(ds.first,location:l);},child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
-      Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:const Icon(Icons.motorcycle,color:navy,size:30)),
-      Container(width:8,height:8,decoration:BoxDecoration(color:old?Colors.deepOrange:Colors.green,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:1)))
-     ])));
-    }).toList()),
-    const RichAttributionWidget(attributions:[TextSourceAttribution('© OpenStreetMap contributors')])
-   ])),
-   Padding(padding:const EdgeInsets.all(9),child:Text('تحديث تلقائي كل 5 ثوانٍ • وصول الموقع يعتمد على تشغيل GPS وتطبيق السائق',style:const TextStyle(color:navy,fontSize:11)))
+   if(stale>0)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),child:Container(width:double.infinity,padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfffff1df),borderRadius:BorderRadius.circular(12)),child:Text('مساعد المتابعة: يوجد $stale موظفاً أو سائقاً لم يصل موقعه خلال آخر دقيقتين. تواصل معهم للتأكد من اتصال GPS.',textAlign:TextAlign.right,style:const TextStyle(color:Color(0xff8a4b00),fontSize:12)))),
+   Expanded(child:ml.MapLibreMap(
+    key:ValueKey(focusDriverId??'all-field-users'),
+    options:ml.MapOptions(style:ml.MapStyle.url(trke1MapStyleUrl()),initCamera:ml.CameraUpdate.position(center:center,zoom:focusDriverId!=null?16:(valid.isEmpty?11:13)),movements:const ml.MapMovements(pitch:false)),
+    layers:[
+     if(activeZones.isNotEmpty)ml.PolygonLayer(polygons:activeZones.map(_trkeZonePolygon).toList(),color:ml.Literal<Color>(blue.withOpacity(.10)),outlineColor:const ml.Literal<Color>(blue)),
+    ],
+    children:[
+     ml.WidgetLayer(markers:[
+      ...hazards.map((r){final d=Map<String,dynamic>.from(r['details']);final category=(d['category']??'hazard').toString();final color=category=='congestion'?Colors.deepOrange:category=='accident'?Colors.red:Colors.amber.shade800;final icon=category=='congestion'?Icons.traffic:category=='accident'?Icons.car_crash:Icons.warning_amber_rounded;return ml.Marker(point:ml.Geographic(lon:(d['longitude'] as num).toDouble(),lat:(d['latitude'] as num).toDouble()),size:const Size.square(44),child:GestureDetector(onTap:()=>closeRoadReport(r),child:Icon(icon,color:color,size:34)));}),
+      ...valid.map((l){
+       final t=baghdadDateTime(l['recorded_at']);
+       final ds=drivers.where((d)=>d['id'].toString()==l['driver_id'].toString()).toList();
+       final old=t==null||baghdadNow().difference(t).inMinutes>=2||ds.isEmpty||ds.first['active']!=true;
+       final name=(l['full_name']??l['fullName']??(ds.isNotEmpty?(ds.first['full_name']??ds.first['fullName']):null)??'مستخدم ميداني').toString();
+       final heading=l['heading'] is num?(l['heading'] as num).toDouble():0.0;
+       final accuracy=l['accuracy'] is num?(l['accuracy'] as num).toDouble():null;
+       return ml.Marker(point:ml.Geographic(lon:(l['longitude'] as num).toDouble(),lat:(l['latitude'] as num).toDouble()),size:const Size(124,82),alignment:Alignment.bottomCenter,child:GestureDetector(onTap:(){if(ds.isNotEmpty)showDriverDetails(ds.first,location:l);},child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:navy,borderRadius:BorderRadius.circular(8)),child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.bold))),
+        Container(width:48,height:48,decoration:BoxDecoration(color:old?Colors.deepOrange:orange,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:3),boxShadow:[BoxShadow(color:Colors.black.withOpacity(.25),blurRadius:8,offset:const Offset(0,3))]),child:Transform.rotate(angle:heading*math.pi/180,child:const TrkeBike3D())),
+        if(accuracy!=null)Text('±${accuracy.toStringAsFixed(0)} م',style:const TextStyle(color:navy,fontSize:9,fontWeight:FontWeight.bold))
+       ])));
+      }),
+     ]),
+     const ml.SourceAttribution(),
+    ],
+   )),
+   Padding(padding:const EdgeInsets.all(9),child:Text('تحديث تلقائي كل 5 ثوانٍ • وصول الموقع يعتمد على تشغيل GPS وتطبيق الميداني',style:const TextStyle(color:navy,fontSize:11)))
   ]);
  }
   Widget driverList() {

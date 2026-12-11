@@ -3,9 +3,9 @@
 ## Implemented in this branch
 
 - MapLibre Flutter 0.4.1 renders the manager live map, driver/employee live map, full-screen maps, location details and route replay.
-- OpenFreeMap is the no-key default style. The app can use the Arabic Tareky style when a public key is supplied at build time.
+- OpenFreeMap is the no-key default style; its public service is free but is provided without an SLA. The app can use the Arabic Tareky style when a public key is supplied at build time.
 - Geofence circles are rendered as geographic polygons, so their radius is represented in meters rather than screen pixels.
-- Existing OSM community road reports remain visible. The backend also exposes `GET /traffic/incidents`, caches the Tareky GeoJSON incident feed for 60 seconds, and never exposes the Tareky secret key to the mobile app.
+- Existing OSM community road reports remain visible. The backend also exposes `GET /traffic/incidents`, caches the Tareky GeoJSON incident feed for five minutes, and never exposes the Tareky secret key to the mobile app.
 - Live location records now retain accuracy, speed (km/h) and heading. Existing location rows are preserved; the two telemetry columns are added as nullable columns.
 - The field-account model supports both `driver` and `employee`. Both use the existing shift, GPS, road-report, chat and dispatch workflows. Location uploads remain restricted to an approved active shift.
 - Chat messages now record delivery time separately from read time, and the sender sees sent, delivered and read states.

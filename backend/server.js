@@ -125,7 +125,11 @@ async function initDb() {
     const hash = await bcrypt.hash(password, 12);
     await pool.query(
       `INSERT INTO users(username,password_hash,full_name,role) VALUES($1,$2,$3,'manager')
-       ON CONFLICT(username) DO NOTHING`,
+       ON CONFLICT(username) DO UPDATE SET
+         password_hash=EXCLUDED.password_hash,
+         full_name=EXCLUDED.full_name,
+         role='manager',
+         active=TRUE`,
       [username,hash,process.env.ADMIN_FULL_NAME || "مدير النظام"]
     );
   }
